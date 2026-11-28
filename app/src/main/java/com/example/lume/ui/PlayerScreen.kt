@@ -993,6 +993,26 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             }
                             Surface(
                                 shape = CircleShape,
+                                color = if (viewModel.isInfiniteRadioEnabled) visibleAccent else Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (viewModel.isInfiniteRadioEnabled) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
+                                    debouncer.guard("infiniteRadioToggle") { viewModel.toggleInfiniteRadio() }
+                                }) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_radio),
+                                        contentDescription = "Radio Infinita",
+                                        tint = if (viewModel.isInfiniteRadioEnabled) Color.Black else Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
                                 color = if (useAltLayout) visibleAccent else Color.White.copy(alpha = 0.18f),
                                 border = BorderStroke(
                                     1.dp,
@@ -1275,6 +1295,26 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                     painter = painterResource(id = R.drawable.ic_lyrics),
                                     contentDescription = "Letras",
                                     tint = if (showLyrics) Color.Black else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (viewModel.isInfiniteRadioEnabled) visibleAccent else Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (viewModel.isInfiniteRadioEnabled) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
+                                debouncer.guard("infiniteRadioToggle") { viewModel.toggleInfiniteRadio() }
+                            }) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_radio),
+                                    contentDescription = "Radio Infinita",
+                                    tint = if (viewModel.isInfiniteRadioEnabled) Color.Black else Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1613,6 +1653,10 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     viewModel.playTrack(selectedTrack, queue)
                     showSimilarSongs = false
                 },
+                onStartRadio = {
+                    viewModel.startSongRadio(track)
+                    showSimilarSongs = false
+                },
                 onDismiss = { showSimilarSongs = false }
             )
         }
@@ -1629,6 +1673,7 @@ private fun SimilarTracksSheet(
     textPrimary: Color,
     textSub: Color,
     onTrackSelect: (Track) -> Unit,
+    onStartRadio: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     androidx.compose.ui.window.Dialog(
@@ -1723,6 +1768,44 @@ private fun SimilarTracksSheet(
                     }
 
                     Spacer(Modifier.height(10.dp))
+
+                    if (!isLoading && hasVector && similarTracks.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = accent.copy(alpha = 0.15f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onStartRadio() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_radio),
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Iniciar Radio de esta canción",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
+                                    )
+                                    Text(
+                                        text = "Reproducción continua de canciones afines sin pausas",
+                                        fontSize = 11.sp,
+                                        color = textSub
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
 
                     when {
                         isLoading -> {

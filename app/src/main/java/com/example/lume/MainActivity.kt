@@ -1,6 +1,7 @@
 package com.example.lume
 
 import android.content.Context
+import com.example.lume.data.VectorSearchManager
 import com.example.lume.ui.MainScreen
 import com.example.lume.ui.PlayerScreen
 import android.os.Build
@@ -128,6 +129,7 @@ class PlayerViewModel : ViewModel() {
     var currentPosition by mutableLongStateOf(0L)
     var duration by mutableLongStateOf(0L)
     var isShuffleEnabled by mutableStateOf(false)
+    var isInfiniteRadioEnabled by mutableStateOf(false)
     var isLoading by mutableStateOf(false)
     var loadingProgress by mutableIntStateOf(0)
     var isSyncing by mutableStateOf(false)
@@ -293,6 +295,7 @@ class PlayerViewModel : ViewModel() {
                 playbackQueue.addAll(loadedTracks)
 
                 val prefs = context.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                isInfiniteRadioEnabled = prefs.getBoolean("infinite_radio_enabled", false)
                 val lastUri = prefs.getString("last_track_uri", null)
                 val lastPos = prefs.getLong("last_track_position", 0L)
                 if (lastUri != null) {
@@ -622,23 +625,63 @@ class PlayerViewModel : ViewModel() {
                 return
             }
             if (repeatMode == RepeatMode.OFF) {
-                if (isShuffleEnabled) {
-                    if (playedUris.size >= playbackQueue.size) {
-                        isPlaying = false
-                        currentPosition = 0L
-                        exoPlayer?.seekTo(0L)
-                        exoPlayer?.pause()
-                        return
-                    }
+                val isQueueFinished = if (isShuffleEnabled) {
+                    playedUris.size >= playbackQueue.size
                 } else {
-                    if (currentTrackIndex == playbackQueue.size - 1) {
-                        isPlaying = false
-                        currentPosition = 0L
-                        exoPlayer?.seekTo(0L)
-                        exoPlayer?.pause()
-                        return
+                    currentTrackIndex >= playbackQueue.size - 1
+                }
+
+                if (isQueueFinished) {
+                    if (isInfiniteRadioEnabled) {
+                        val curr = playbackQueue.getOrNull(currentTrackIndex)
+                        if (curr != null) {
+                            scope.launch {
+                                val nextTrack = fetchNextRadioTrack(curr)
+                                if (nextTrack != null) {
+                                    withContext(Dispatchers.Main) {
+                                        playbackQueue.add(nextTrack)
+                                        playTrack(playbackQueue.size - 1)
+                                    }
+                                } else {
+                                    withContext(Dispatchers.Main) {
+                                        isPlaying = false
+                                        currentPosition = 0L
+                                        exoPlayer?.seekTo(0L)
+                                        exoPlayer?.pause()
+                                    }
+                                }
+                            }
+                            return
+                        }
+                    }
+                    isPlaying = false
+                    currentPosition = 0L
+                    exoPlayer?.seekTo(0L)
+                    exoPlayer?.pause()
+                    return
+                }
+            }
+        }
+
+        // Si el usuario presiona "Siguiente" en la última canción y la Radio Infinita está activa:
+        if (isInfiniteRadioEnabled && currentTrackIndex >= playbackQueue.size - 1 && repeatMode != RepeatMode.ALL) {
+            val curr = playbackQueue.getOrNull(currentTrackIndex)
+            if (curr != null) {
+                scope.launch {
+                    val nextTrack = fetchNextRadioTrack(curr)
+                    if (nextTrack != null) {
+                        withContext(Dispatchers.Main) {
+                            playbackQueue.add(nextTrack)
+                            playTrack(playbackQueue.size - 1)
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
+                            playTrack(nextIndex)
+                        }
                     }
                 }
+                return
             }
         }
 
@@ -660,6 +703,99 @@ class PlayerViewModel : ViewModel() {
         } else {
             val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
             playTrack(nextIndex)
+        }
+    }
+
+    fun toggleInfiniteRadio() {
+        isInfiniteRadioEnabled = !isInfiniteRadioEnabled
+        appContext?.let {
+            it.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("infinite_radio_enabled", isInfiniteRadioEnabled)
+                .apply()
+        }
+    }
+
+    /**
+     * Obtiene y encola la siguiente canción afín usando vectores semánticos
+     * (con fallback a SmartShuffle por metadatos si no hay vectores aún).
+     */
+    private suspend fun fetchNextRadioTrack(current: Track): Track? {
+        val ctx = appContext ?: return null
+        val candidates = playlist.filter { it.uri != current.uri }
+        if (candidates.isEmpty()) return null
+
+        val queueUris = playbackQueue.map { it.uri }.toSet()
+        val unqueuedCandidates = candidates.filter { it.uri !in queueUris }
+        val pool = if (unqueuedCandidates.isNotEmpty()) unqueuedCandidates else candidates
+
+        // 1. Intentar por similitud vectorial con anti-bucle y puentes semánticos
+        try {
+            if (VectorSearchManager.hasVectorForTrack(ctx, current)) {
+                val similar = VectorSearchManager.findSimilarTracks(
+                    context = ctx,
+                    currentTrack = current,
+                    candidateTracks = pool,
+                    limit = 15,
+                    recentUris = getRecentSessionUris()
+                )
+                val match = similar.firstOrNull { it.track.uri !in queueUris }?.track
+                    ?: similar.firstOrNull()?.track
+                if (match != null) return match
+            }
+        } catch (_: Exception) {}
+
+        // 2. Fallback por metadatos (SmartShuffle)
+        try {
+            val nextUri = SmartShuffleService.instance.nextSmartSong(
+                current.uri,
+                pool.map { it.uri },
+                playedUris,
+                ctx
+            )
+            if (nextUri != null) {
+                val match = pool.find { it.uri == nextUri }
+                if (match != null) return match
+            }
+        } catch (_: Exception) {}
+
+        // 3. Fallback final: cualquier canción que no esté en cola
+        return pool.firstOrNull { it.uri !in queueUris } ?: pool.randomOrNull()
+    }
+
+    /**
+     * Inicia una estación de Radio Infinita a partir de una canción seleccionada,
+     * reproduciéndola y precargando automáticamente las pistas afines.
+     */
+    fun startSongRadio(track: Track) {
+        isInfiniteRadioEnabled = true
+        appContext?.let {
+            it.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("infinite_radio_enabled", true)
+                .apply()
+        }
+        playbackQueue.clear()
+        playbackQueue.add(track)
+        playTrack(0)
+
+        scope.launch {
+            val ctx = appContext ?: return@launch
+            try {
+                val initialSimilar = VectorSearchManager.findSimilarTracks(
+                    context = ctx,
+                    currentTrack = track,
+                    candidateTracks = playlist,
+                    limit = 5,
+                    recentUris = getRecentSessionUris()
+                ).map { it.track }.filter { it.uri != track.uri }.take(3)
+
+                if (initialSimilar.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        playbackQueue.addAll(initialSimilar)
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
 
