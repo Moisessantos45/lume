@@ -35,6 +35,7 @@
 - **Motor Media3 ExoPlayer:** Reproducción local de baja latencia con soporte para formatos FLAC, MP3, AAC, OGG, WAV, M4A, etc.
 - **Servicio en Segundo Plano:** `PlaybackService` con integración completa de `MediaSession`, controles de notificación y bloqueo de pantalla.
 - **Smart Shuffle (Aleatorio Inteligente):** Reproducción aleatoria inteligente que pondera tus canciones favoritas y frecuencias de escucha sin repetir canciones seguidas.
+- **Radio Infinita (Autoplay por Vectores):** Continuación automática de la reproducción al finalizar la cola, agregando dinámicamente temas afines calculados en segundo plano sin cortes.
 - **Selector de Velocidad:** Ajusta el tempo de reproducción desde `0.5x` hasta `2.0x`.
 
 ### 📜 Letras Sincronizadas e Interactivas (LRC)

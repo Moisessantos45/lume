@@ -663,7 +663,6 @@ class PlayerViewModel : ViewModel() {
             }
         }
 
-        // Si el usuario presiona "Siguiente" en la última canción y la Radio Infinita está activa:
         if (isInfiniteRadioEnabled && currentTrackIndex >= playbackQueue.size - 1 && repeatMode != RepeatMode.ALL) {
             val curr = playbackQueue.getOrNull(currentTrackIndex)
             if (curr != null) {
@@ -716,10 +715,6 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
-    /**
-     * Obtiene y encola la siguiente canción afín usando vectores semánticos
-     * (con fallback a SmartShuffle por metadatos si no hay vectores aún).
-     */
     private suspend fun fetchNextRadioTrack(current: Track): Track? {
         val ctx = appContext ?: return null
         val candidates = playlist.filter { it.uri != current.uri }
@@ -729,7 +724,6 @@ class PlayerViewModel : ViewModel() {
         val unqueuedCandidates = candidates.filter { it.uri !in queueUris }
         val pool = if (unqueuedCandidates.isNotEmpty()) unqueuedCandidates else candidates
 
-        // 1. Intentar por similitud vectorial con anti-bucle y puentes semánticos
         try {
             if (VectorSearchManager.hasVectorForTrack(ctx, current)) {
                 val similar = VectorSearchManager.findSimilarTracks(
@@ -745,7 +739,6 @@ class PlayerViewModel : ViewModel() {
             }
         } catch (_: Exception) {}
 
-        // 2. Fallback por metadatos (SmartShuffle)
         try {
             val nextUri = SmartShuffleService.instance.nextSmartSong(
                 current.uri,
@@ -759,14 +752,9 @@ class PlayerViewModel : ViewModel() {
             }
         } catch (_: Exception) {}
 
-        // 3. Fallback final: cualquier canción que no esté en cola
         return pool.firstOrNull { it.uri !in queueUris } ?: pool.randomOrNull()
     }
 
-    /**
-     * Inicia una estación de Radio Infinita a partir de una canción seleccionada,
-     * reproduciéndola y precargando automáticamente las pistas afines.
-     */
     fun startSongRadio(track: Track) {
         isInfiniteRadioEnabled = true
         appContext?.let {

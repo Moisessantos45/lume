@@ -702,15 +702,11 @@ object VectorSearchManager {
 
         if (currentVector == null) return@withContext emptyList()
 
-        // 1. Manejo de recencia anti-bucle:
-        // Si la biblioteca tiene suficientes canciones (> 15), excluimos directamente
-        // las últimas 3 a 4 canciones escuchadas para evitar que reboten o contaminen
-        // los puentes semánticos. Para canciones más antiguas, usamos decaimiento exponencial.
         val recentReversed = recentUris.asReversed().filter { it != currentTrack.uri }
         val numToExclude = when {
             candidateTracks.size > 25 -> minOf(4, recentReversed.size)
             candidateTracks.size > 15 -> minOf(2, recentReversed.size)
-            else -> 0 // Biblioteca muy pequeña, no excluir de entrada
+            else -> 0
         }
         val excludedRecentUris = if (numToExclude > 0) {
             recentReversed.take(numToExclude).toSet()
@@ -718,8 +714,6 @@ object VectorSearchManager {
             emptySet()
         }
 
-        // Para canciones escuchadas más atrás (de numToExclude en adelante),
-        // aplicamos decaimiento exponencial suave para que no compitan contra canciones no escuchadas
         val recencyPenalty = HashMap<String, Float>()
         for (i in numToExclude until recentReversed.size) {
             val stepsAgo = i - numToExclude
@@ -738,7 +732,6 @@ object VectorSearchManager {
         val reserveExcludedCandidates = ArrayList<CandidateScore>()
 
         for (candidate in candidateTracks) {
-            // No comparar la canción consigo misma
             if (candidate.uri == currentTrack.uri) continue
 
             val candidateVector = getVectorForTrack(candidate) ?: continue
@@ -746,7 +739,6 @@ object VectorSearchManager {
             val sim = cosineSimilarity(currentVector, candidateVector)
             val percentage = (sim.coerceIn(0f, 1f) * 100f).roundToInt()
 
-            // Si es una de las canciones inmediatamente anteriores, va a la reserva de emergencia
             if (candidate.uri in excludedRecentUris) {
                 reserveExcludedCandidates.add(CandidateScore(candidate, sim, sim, percentage))
                 continue
@@ -760,10 +752,8 @@ object VectorSearchManager {
 
         if (scoredCandidates.isEmpty() && reserveExcludedCandidates.isEmpty()) return@withContext emptyList()
 
-        // Ordenar candidatos por puntuación ajustada (relevancia - penalización reciente)
         scoredCandidates.sortByDescending { it.adjustedScore }
 
-        // 2. Selección con Artist Capping y Puentes Semánticos
         val selectedTracks = ArrayList<SimilarTrack>(limit)
         val selectedUris = HashSet<String>()
         val artistCounts = HashMap<String, Int>()
@@ -771,7 +761,6 @@ object VectorSearchManager {
         val targetBridges = if (limit >= 8) 3 else 1
         val targetPrimary = limit - targetBridges
 
-        // Paso A: Llenar el grupo primario de máxima afinidad respetando el límite por artista
         for (item in scoredCandidates) {
             if (selectedTracks.size >= targetPrimary) break
             val artistKey = item.track.artist.trim().lowercase()
@@ -783,9 +772,6 @@ object VectorSearchManager {
             }
         }
 
-        // Paso B: Inyectar puentes semánticos (canciones con afinidad entre 62% y 82% de otros artistas)
-        // para dar salida natural a clusters o géneros cerrados.
-        // Las canciones de 'excludedRecentUris' nunca entran aquí porque no están en scoredCandidates.
         val currentArtistKey = currentTrack.artist.trim().lowercase()
         val bridgeCandidates = scoredCandidates.filter {
             it.track.uri !in selectedUris &&
@@ -804,7 +790,6 @@ object VectorSearchManager {
             }
         }
 
-        // Paso C: Rellenar puestos restantes si la biblioteca o el cluster son pequeños
         if (selectedTracks.size < limit) {
             for (item in scoredCandidates) {
                 if (selectedTracks.size >= limit) break
@@ -820,7 +805,6 @@ object VectorSearchManager {
             }
         }
 
-        // Paso D: Relajar filtro de artista si aún quedan vacantes
         if (selectedTracks.size < limit) {
             for (item in scoredCandidates) {
                 if (selectedTracks.size >= limit) break
@@ -831,8 +815,6 @@ object VectorSearchManager {
             }
         }
 
-        // Paso E: Si la biblioteca es muy pequeña (< 15 canciones) y aún faltan puestos,
-        // utilizar la reserva de canciones recientes para que la lista nunca quede vacía
         if (selectedTracks.size < limit && reserveExcludedCandidates.isNotEmpty()) {
             reserveExcludedCandidates.sortByDescending { it.rawSim }
             for (item in reserveExcludedCandidates) {
@@ -844,7 +826,6 @@ object VectorSearchManager {
             }
         }
 
-        // Ordenar visualmente por afinidad descendente para una presentación limpia
         selectedTracks.sortByDescending { it.percentage }
         selectedTracks
     }
