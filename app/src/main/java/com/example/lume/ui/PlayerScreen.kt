@@ -1634,78 +1634,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     }
                 }
 
-                var audioControlTab by remember { mutableIntStateOf(0) }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.40f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (audioControlTab == 0) Color.White else Color.Transparent,
-                                modifier = Modifier
-                                    .clickable { audioControlTab = 0 }
-                                    .height(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                    Text(
-                                        text = "Velocidad ${viewModel.playbackSpeed}×",
-                                        fontSize = 11.sp,
-                                        fontWeight = if (audioControlTab == 0) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (audioControlTab == 0) Color.Black else Color.White.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (audioControlTab == 1) Color.White else Color.Transparent,
-                                modifier = Modifier
-                                    .clickable { audioControlTab = 1 }
-                                    .height(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                    Text(
-                                        text = if (viewModel.crossfadeSeconds == 0) "Gapless" else "Crossfade ${viewModel.crossfadeSeconds}s",
-                                        fontSize = 11.sp,
-                                        fontWeight = if (audioControlTab == 1) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (audioControlTab == 1) Color.Black else Color.White.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                if (audioControlTab == 0) {
-                    SpeedSelector(
-                        currentSpeed = viewModel.playbackSpeed,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        onSpeedSelected = { viewModel.changePlaybackSpeed(it) }
-                    )
-                } else {
-                    CrossfadeSelector(
-                        currentCrossfade = viewModel.crossfadeSeconds,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        onCrossfadeSelected = { viewModel.setCrossfadeDuration(it) }
-                    )
-                }
-
                 Spacer(modifier = Modifier.height(18.dp))
             }
         }
@@ -1756,6 +1684,8 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 isInfiniteRadioEnabled = viewModel.isInfiniteRadioEnabled,
                 sleepTimerMinutes = viewModel.sleepTimerMinutes,
                 useAltLayout = useAltLayout,
+                playbackSpeed = viewModel.playbackSpeed,
+                crossfadeSeconds = viewModel.crossfadeSeconds,
                 accent = Accent,
                 textPrimary = TextPrimary,
                 textSub = TextSub,
@@ -1772,6 +1702,8 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     useAltLayout = !useAltLayout
                     prefs.edit().putBoolean("player_alt_layout", useAltLayout).apply()
                 },
+                onChangePlaybackSpeed = { viewModel.changePlaybackSpeed(it) },
+                onSetCrossfadeDuration = { viewModel.setCrossfadeDuration(it) },
                 onDismiss = { showPlayerOptionsSheet = false }
             )
         }
@@ -2248,6 +2180,8 @@ private fun PlayerOptionsSheet(
     isInfiniteRadioEnabled: Boolean,
     sleepTimerMinutes: Int?,
     useAltLayout: Boolean,
+    playbackSpeed: Float,
+    crossfadeSeconds: Int,
     accent: Color,
     textPrimary: Color,
     textSub: Color,
@@ -2255,8 +2189,12 @@ private fun PlayerOptionsSheet(
     onOpenSimilarTracks: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onToggleAltLayout: () -> Unit,
+    onChangePlaybackSpeed: (Float) -> Unit,
+    onSetCrossfadeDuration: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var audioTab by remember { mutableIntStateOf(0) }
+
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -2325,6 +2263,90 @@ private fun PlayerOptionsSheet(
                             shape = RoundedCornerShape(14.dp),
                             color = Color.White.copy(alpha = 0.05f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Audio y Reproducción",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textPrimary
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .padding(2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (audioTab == 0) accent else Color.Transparent,
+                                            modifier = Modifier
+                                                .clickable { audioTab = 0 }
+                                                .height(26.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                                Text(
+                                                    text = "${playbackSpeed}×",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (audioTab == 0) Color.Black else textSub
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (audioTab == 1) accent else Color.Transparent,
+                                            modifier = Modifier
+                                                .clickable { audioTab = 1 }
+                                                .height(26.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                                Text(
+                                                    text = if (crossfadeSeconds == 0) "Gapless" else "${crossfadeSeconds}s",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (audioTab == 1) Color.Black else textSub
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                if (audioTab == 0) {
+                                    SpeedSelector(
+                                        currentSpeed = playbackSpeed,
+                                        accent = accent,
+                                        textPrimary = textPrimary,
+                                        onSpeedSelected = onChangePlaybackSpeed
+                                    )
+                                } else {
+                                    CrossfadeSelector(
+                                        currentCrossfade = crossfadeSeconds,
+                                        accent = accent,
+                                        textPrimary = textPrimary,
+                                        onCrossfadeSelected = onSetCrossfadeDuration
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onToggleInfiniteRadio() }
@@ -2355,7 +2377,7 @@ private fun PlayerOptionsSheet(
                                             color = textPrimary
                                         )
                                         Text(
-                                            text = if (isInfiniteRadioEnabled) "Activada (reproduce canciones similares al finalizar)" else "Desactivada",
+                                            text = if (isInfiniteRadioEnabled) "Activada (canciones similares al finalizar)" else "Desactivada",
                                             fontSize = 12.sp,
                                             color = textSub
                                         )
