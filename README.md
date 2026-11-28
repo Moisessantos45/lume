@@ -47,7 +47,11 @@
 - **Vectorización en la Nube con API:** Integración directa con el servicio de vectorización [LumeVec](https://github.com/Moisessantos45/LumeVec) para generar y sincronizar embeddings sin requerir procesos locales manuales.
 - **Embeddings Multilingües:** Basado en SentenceTransformers (`paraphrase-multilingual-MiniLM-L12-v2`, 384 dimensiones) para capturar afinidad semántica y de metadatos.
 - **Cálculo Instantáneo (<5 ms):** Comparación por similitud coseno en memoria de vectores normalizados L2 directamente en el dispositivo.
-- **Panel Modal de Recomendaciones:** Botón "✨" en el reproductor que descubre hasta 15 canciones similares con porcentaje de afinidad visible.
+- **Motor de Re-ranking y Anti-Bucle:**
+  - **Exclusión Directa y Decaimiento Exponencial:** Evita bucles repetitivos al excluir automáticamente las últimas canciones reproducidas en la sesión y atenuar de forma exponencial pistas anteriores.
+  - **Límite por Artista (Artist Capping):** Máximo 3 canciones por artista para evitar monopolios y forzar variedad musical en las sugerencias.
+  - **Puentes Semánticos (Zona 62%–82%):** Inyección de canciones afines pero con variedad instrumental/sonora para permitir salir de géneros pequeños o clusters cerrados de forma natural.
+- **Cero Consumo de Audio en Red:** Toda la vectorización opera sobre metadatos enriquecidos (~600 KB de tráfico para 2,500 canciones), garantizando privacidad, rapidez y cero consumo excesivo de batería.
 - **Identificadores Únicos con Sal ("Gema"):** Manejo avanzado de duplicados y versiones alternativas (remixes, vivo, reediciones) garantizando `songId` único persistido en SQLite (Schema v5).
 - *Documentación detallada en:* [docs/SUGERENCIAS_INTELIGENTES_VECTORES.md](docs/SUGERENCIAS_INTELIGENTES_VECTORES.md).
 

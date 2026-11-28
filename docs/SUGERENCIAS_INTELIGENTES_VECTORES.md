@@ -140,3 +140,49 @@ Para evitar colisiones entre versiones distintas de la misma canción (original 
 3. **Persistencia en SQLite (Room v5):**
    - La columna `songId` se persiste en la tabla `tracks` mediante `MIGRATION_4_5`.
    - La app y la API se comunican mediante ese mismo `songId`, garantizando correspondencia 1:1.
+
+---
+
+## 🔄 Motor de Diversificación y Anti-Bucle (Re-ranking Inteligente)
+
+En colecciones de música locales, los géneros muy específicos o nichos con pocas pistas (por ejemplo, *Música tradicional mexicana* con 6–10 canciones) forman un **cluster cerrado** en el espacio vectorial. Sin mecanismos de diversidad, navegar entre sugerencias provocaba un bucle infinito (la canción A recomienda a B, y B recomienda de inmediato a A con >90% de afinidad).
+
+Para solucionar esto de raíz sin alterar la precisión del modelo semántico, `VectorSearchManager` implementa un pipeline de **Re-ranking multicapa**:
+
+### 1. Exclusión Directa de Canciones Recientes
+- Si la biblioteca tiene más de 15 canciones, las últimas 3 a 4 canciones reproducidas en la sesión actual (`excludedRecentUris` obtenidas de `PlayerViewModel.sessionHistoryUris`):
+  - **Quedan 100% excluidas del grupo primario de afinidad.**
+  - **Quedan 100% excluidas del grupo de puentes semánticos.**
+- Esto garantiza que una canción recién escuchada o saltada nunca reaparezca de inmediato en la lista, rompiendo el ciclo cerrado.
+
+### 2. Decaimiento Exponencial para el Resto del Historial
+- Para canciones reproducidas más atrás (de la 5.ª a la 15.ª canción previa), se aplica una penalización no lineal que decae suavemente con la distancia temporal:
+  $$\text{penalización} = \max\left(0.01, 0.06 \times e^{-0.4 \times \text{pasos\_atrás}}\right)$$
+- Al ser exponencial y no una resta fija grande, evita distorsionar la distribución de similitud ni provocar que pistas de afinidad 0.94 caigan artificialmente al rango de puentes.
+
+### 3. Límite de Saturación por Artista (*Artist Capping*)
+- Se impone un límite estricto de máximo **3 canciones por artista** (`maxPerArtist = 3`).
+- Si un artista tiene 15 pistas en la biblioteca, ya no monopoliza toda la lista de recomendaciones, forzando a que aparezcan otros artistas del mismo género o afines.
+
+### 4. Puentes Semánticos de Exploración (*Semantic Bridges*)
+- De las 15 recomendaciones, se reservan **3 puestos** para canciones seleccionadas de la **"zona dorada" de variedad** (similitud entre `62%` y `82%` de otros artistas).
+- Estas canciones comparten instrumentos, temática o textura acústica compatible (trova, bolero, folk acústico), ofreciendo una salida fluida y musical para salir de clusters pequeños hacia otros géneros de la biblioteca.
+
+### 5. Salvaguarda para Bibliotecas Pequeñas (*Safety Fallback*)
+- Las canciones temporalmente excluidas se conservan en una lista de reserva (`reserveExcludedCandidates`).
+- Si la biblioteca total es muy pequeña (< 15 canciones) o el cluster no tiene suficientes candidatos para llenar los 15 puestos, las restricciones se relajan progresivamente al final para garantizar que el usuario **siempre reciba una lista completa**.
+
+---
+
+## 📊 Arquitectura: Metadatos Enriquecidos vs. Análisis Acústico DSP (15s)
+
+| Dimensión | Enfoque Actual de Lume (Metadatos Enriquecidos + Re-ranking) | Alternativa DSP (15s PCM + MFCCs + BPM) |
+| :--- | :--- | :--- |
+| **Tráfico de Red** | **Ultra ligero (~600 KB para 2,500 canciones)** | Muy ligero (~1.5 MB para 2,500 canciones) |
+| **Procesamiento Móvil** | **Cero decodificación de audio, instantáneo (<5 ms)** | Decodificación PCM de 15s con `MediaCodec` + FFT/MFCC (~2–3 min de CPU/batería) |
+| **Dimensión de Vectores** | **384 dimensiones** (estándar MiniLM-L12-v2 en float32) | 424 dimensiones (requiere migrar SQLite Room y API) |
+| **Resolución del Bucle** | **Resuelto al 100% con Re-ranking** (Exclusión + Capping + Puentes) | No lo resuelve por sí solo (clusters acústicos también forman bucles) |
+| **Sensibilidad al Ritmo** | Alta en géneros y estilos; indirecta en tempo | Directa sobre BPM y envolvente de energía sonora |
+
+### Veredicto de Diseño
+Lume adopta el enfoque **100% Metadatos Enriquecidos + Re-ranking**. Al evitar la decodificación de audio en el teléfono, se previene el sobrecalentamiento del dispositivo y el drenaje de batería durante el escaneo de bibliotecas masivas (17 GB / 2,500 canciones), entregando una experiencia de recomendación de primer nivel de forma instantánea.
