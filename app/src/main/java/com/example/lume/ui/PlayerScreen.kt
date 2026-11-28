@@ -934,6 +934,29 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                     textSub = TextSub,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .size(34.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.clickable {
+                                            debouncer.guard("favorite-${track.uri}") { viewModel.toggleFavorite(track) }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                            contentDescription = "Favorito",
+                                            tint = if (track.isFavorite) Color(0xFFFF4081) else Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 if (!currentLyricLine.isNullOrBlank()) {
                                     Surface(
                                         color = Color.Black.copy(alpha = 0.65f),
@@ -1080,16 +1103,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                 color = Accent,
                                 modifier = Modifier.padding(end = 4.dp)
                             )
-
-                            IconButton(
-                                onClick = { debouncer.guard("favorite-${track.uri}") { viewModel.toggleFavorite(track) } }
-                            ) {
-                                Icon(
-                                    imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = null,
-                                    tint = if (track.isFavorite) Color(0xFFFF4081) else TextSub.copy(alpha = 0.8f)
-                                )
-                            }
                         }
                     }
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1331,6 +1344,29 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                         textSub = TextSub,
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(12.dp)
+                                            .size(36.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.clickable {
+                                                debouncer.guard("favorite-${track.uri}") { viewModel.toggleFavorite(track) }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                contentDescription = "Favorito",
+                                                tint = if (track.isFavorite) Color(0xFFFF4081) else Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                     if (!currentLyricLine.isNullOrBlank()) {
                                         Surface(
                                             color = Color.Black.copy(alpha = 0.65f),
@@ -1390,6 +1426,29 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentPadding = 36.dp
                                             )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.45f),
+                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(14.dp)
+                                                    .size(36.dp)
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.clickable {
+                                                        debouncer.guard("favorite-${track.uri}") { viewModel.toggleFavorite(track) }
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                        contentDescription = "Favorito",
+                                                        tint = if (track.isFavorite) Color(0xFFFF4081) else Color.White,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1433,16 +1492,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             color = Accent,
                             modifier = Modifier.padding(end = 4.dp)
                         )
-
-                        IconButton(
-                            onClick = { debouncer.guard("favorite-${track.uri}") { viewModel.toggleFavorite(track) } }
-                        ) {
-                            Icon(
-                                imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = null,
-                                tint = if (track.isFavorite) Color(0xFFFF4081) else TextSub.copy(alpha = 0.8f)
-                            )
-                        }
 
                         IconButton(
                             onClick = { debouncer.guard("playerOptions") { showPlayerOptionsSheet = true } }
