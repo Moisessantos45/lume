@@ -79,6 +79,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -130,6 +131,9 @@ class PlayerViewModel : ViewModel() {
     var duration by mutableLongStateOf(0L)
     var isShuffleEnabled by mutableStateOf(false)
     var isInfiniteRadioEnabled by mutableStateOf(false)
+    var sleepTimerMinutes by mutableStateOf<Int?>(null)
+    var sleepTimerRemainingSeconds by mutableStateOf<Long?>(null)
+    private var sleepTimerJob: kotlinx.coroutines.Job? = null
     var isLoading by mutableStateOf(false)
     var loadingProgress by mutableIntStateOf(0)
     var isSyncing by mutableStateOf(false)
@@ -226,6 +230,12 @@ class PlayerViewModel : ViewModel() {
                 val d = exoPlayer?.duration ?: 0L
                 this@PlayerViewModel.duration = if (d < 0) 0L else d
             } else if (state == Player.STATE_ENDED) {
+                if (sleepTimerMinutes == 0) {
+                    cancelSleepTimer()
+                    exoPlayer?.pause()
+                    this@PlayerViewModel.isPlaying = false
+                    return
+                }
                 this@PlayerViewModel.next(isAutoEnd = true)
             }
         }
@@ -540,6 +550,9 @@ class PlayerViewModel : ViewModel() {
                 .setMediaMetadata(metadata)
                 .build()
             exoPlayer?.apply {
+                if (sleepTimerRemainingSeconds == null || (sleepTimerRemainingSeconds ?: 0L) > 15L) {
+                    volume = 1f
+                }
                 setMediaItem(mediaItem)
                 repeatMode = when (this@PlayerViewModel.repeatMode) {
                     RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -840,6 +853,17 @@ class PlayerViewModel : ViewModel() {
             val d = it.duration
             duration = if (d < 0) 0L else d
 
+            if (sleepTimerMinutes == 0) {
+                val trackRemainingMs = (d - currentPosition).coerceAtLeast(0L)
+                sleepTimerRemainingSeconds = trackRemainingMs / 1000L
+                if (trackRemainingMs <= 15000L && d > 15000L) {
+                    val vol = (trackRemainingMs.toFloat() / 15000f).coerceIn(0f, 1f)
+                    it.volume = vol
+                } else if (it.volume < 1f && (sleepTimerRemainingSeconds ?: 0L) > 15L) {
+                    it.volume = 1f
+                }
+            }
+
             if (currentTrackIndex in playbackQueue.indices) {
                 val track = playbackQueue[currentTrackIndex]
                 appContext?.let { ctx ->
@@ -897,6 +921,50 @@ class PlayerViewModel : ViewModel() {
                 }
             }
         }
+    }
+
+    fun setSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        sleepTimerMinutes = minutes
+        if (minutes > 0) {
+            sleepTimerRemainingSeconds = minutes * 60L
+            sleepTimerJob = scope.launch(Dispatchers.Main) {
+                while (isActive) {
+                    kotlinx.coroutines.delay(1000L)
+                    val remaining = (sleepTimerRemainingSeconds ?: 0L) - 1L
+                    sleepTimerRemainingSeconds = remaining
+                    if (remaining in 1..15) {
+                        val vol = (remaining.toFloat() / 15f).coerceIn(0f, 1f)
+                        exoPlayer?.volume = vol
+                    } else if (remaining <= 0) {
+                        exoPlayer?.volume = 0f
+                        exoPlayer?.pause()
+                        isPlaying = false
+                        exoPlayer?.volume = 1f
+                        sleepTimerMinutes = null
+                        sleepTimerRemainingSeconds = null
+                        break
+                    } else {
+                        if (exoPlayer != null && exoPlayer!!.volume < 1f) {
+                            exoPlayer?.volume = 1f
+                        }
+                    }
+                }
+            }
+        } else if (minutes == 0) {
+            exoPlayer?.let { player ->
+                val trackRemainingMs = (player.duration - player.currentPosition).coerceAtLeast(0L)
+                sleepTimerRemainingSeconds = trackRemainingMs / 1000L
+            }
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerMinutes = null
+        sleepTimerRemainingSeconds = null
+        exoPlayer?.volume = 1f
     }
 
     fun resetStats(context: Context) {

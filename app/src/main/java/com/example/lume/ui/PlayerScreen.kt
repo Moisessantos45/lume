@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -611,6 +612,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     var lyricsLoaded by remember(track.uri) { mutableStateOf(false) }
 
     var showSimilarSongs by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
     var similarTracks by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf<List<SimilarTrack>>(emptyList()) }
     var isLoadingSimilar by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf(false) }
     var hasVectorForCurrentTrack by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf(true) }
@@ -1013,6 +1015,26 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             }
                             Surface(
                                 shape = CircleShape,
+                                color = if (viewModel.sleepTimerMinutes != null) visibleAccent else Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (viewModel.sleepTimerMinutes != null) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
+                                    debouncer.guard("sleepTimerToggle") { showSleepTimerSheet = true }
+                                }) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_sleep_timer),
+                                        contentDescription = "Temporizador",
+                                        tint = if (viewModel.sleepTimerMinutes != null) Color.Black else Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
                                 color = if (useAltLayout) visibleAccent else Color.White.copy(alpha = 0.18f),
                                 border = BorderStroke(
                                     1.dp,
@@ -1315,6 +1337,26 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                     painter = painterResource(id = R.drawable.ic_radio),
                                     contentDescription = "Radio Infinita",
                                     tint = if (viewModel.isInfiniteRadioEnabled) Color.Black else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (viewModel.sleepTimerMinutes != null) visibleAccent else Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (viewModel.sleepTimerMinutes != null) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
+                                debouncer.guard("sleepTimerToggle") { showSleepTimerSheet = true }
+                            }) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_sleep_timer),
+                                    contentDescription = "Temporizador",
+                                    tint = if (viewModel.sleepTimerMinutes != null) Color.Black else Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1660,6 +1702,25 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 onDismiss = { showSimilarSongs = false }
             )
         }
+
+        if (showSleepTimerSheet) {
+            SleepTimerSheet(
+                currentMinutes = viewModel.sleepTimerMinutes,
+                remainingSeconds = viewModel.sleepTimerRemainingSeconds,
+                accent = Accent,
+                textPrimary = TextPrimary,
+                textSub = TextSub,
+                onSelectDuration = { mins ->
+                    viewModel.setSleepTimer(mins)
+                    showSleepTimerSheet = false
+                },
+                onCancelTimer = {
+                    viewModel.cancelSleepTimer()
+                    showSleepTimerSheet = false
+                },
+                onDismiss = { showSleepTimerSheet = false }
+            )
+        }
     }
 }
 
@@ -1925,6 +1986,203 @@ private fun SimilarTracksSheet(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerSheet(
+    currentMinutes: Int?,
+    remainingSeconds: Long?,
+    accent: Color,
+    textPrimary: Color,
+    textSub: Color,
+    onSelectDuration: (Int) -> Unit,
+    onCancelTimer: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(
+        15 to "15 minutos",
+        30 to "30 minutos",
+        45 to "45 minutos",
+        60 to "60 minutos",
+        0 to "Fin de la canción actual"
+    )
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = Color(0xFF161616),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.3f))
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_sleep_timer),
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Temporizador de apagado",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = textSub,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (currentMinutes != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val timeStr = if (remainingSeconds != null && remainingSeconds > 0) {
+                            val mins = remainingSeconds / 60
+                            val secs = remainingSeconds % 60
+                            "%02d:%02d restante".format(mins, secs)
+                        } else {
+                            if (currentMinutes == 0) "Al terminar pista actual" else "Activo"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = accent.copy(alpha = 0.15f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Temporizador: $timeStr",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accent
+                                )
+                                Text(
+                                    text = "Fade-out suave 15s",
+                                    fontSize = 11.sp,
+                                    color = textSub
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        options.forEach { (mins, label) ->
+                            val isSelected = currentMinutes == mins
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) accent.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectDuration(mins) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) accent else textPrimary
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (currentMinutes != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Red.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onCancelTimer() }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Desactivar temporizador",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFF6B6B)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
         }
