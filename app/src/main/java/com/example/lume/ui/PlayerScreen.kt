@@ -1421,24 +1421,29 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                         Box(
                                             modifier = Modifier
                                                 .size(boxSize * 0.90f)
-                                                .clip(CircleShape)
                                         ) {
-                                            FlipCover(
-                                                track = track,
-                                                shape = CircleShape,
-                                                accent = Accent,
-                                                textPrimary = TextPrimary,
-                                                textSub = TextSub,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentPadding = 36.dp
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
+                                            ) {
+                                                FlipCover(
+                                                    track = track,
+                                                    shape = CircleShape,
+                                                    accent = Accent,
+                                                    textPrimary = TextPrimary,
+                                                    textSub = TextSub,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentPadding = 36.dp
+                                                )
+                                            }
                                             Surface(
                                                 shape = CircleShape,
-                                                color = Color.Black.copy(alpha = 0.45f),
-                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                                color = Color.Black.copy(alpha = 0.55f),
+                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
-                                                    .padding(14.dp)
+                                                    .padding(top = 10.dp, end = 10.dp)
                                                     .size(36.dp)
                                             ) {
                                                 Box(
@@ -1664,7 +1669,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 },
                 onNavigateToRecommendations = {
                     showSimilarSongs = false
-                    viewModel.selectedMainTab = "Recomendaciones"
+                    viewModel.selectedMainTab = "Recommendations"
                     navigator.pop()
                 },
                 onDismiss = { showSimilarSongs = false }
@@ -1735,6 +1740,8 @@ private fun SimilarTracksSheet(
     onNavigateToRecommendations: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val safeAccent = remember(accent) { ensureVisibleAccent(accent, minLuminance = 0.65f) }
+
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -1795,20 +1802,22 @@ private fun SimilarTracksSheet(
                                 Icon(
                                     imageVector = Icons.Default.Search,
                                     contentDescription = null,
-                                    tint = accent,
+                                    tint = safeAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "Canciones Similares",
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = textPrimary
+                                    color = Color.White
                                 )
                             }
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "Afinidad con \"${currentTrack.title}\"",
                                 fontSize = 12.sp,
-                                color = textSub,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1820,7 +1829,7 @@ private fun SimilarTracksSheet(
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Cerrar",
-                                tint = textSub,
+                                tint = Color.White.copy(alpha = 0.85f),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1831,8 +1840,8 @@ private fun SimilarTracksSheet(
                     if (!isLoading && hasVector && similarTracks.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = accent.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                            color = Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onStartRadio() }
@@ -1845,20 +1854,20 @@ private fun SimilarTracksSheet(
                                 Icon(
                                     painter = painterResource(id = R.drawable.ic_radio),
                                     contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = safeAccent,
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Iniciar Radio de esta canción",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = textPrimary
+                                        color = Color.White
                                     )
                                     Text(
                                         text = "Reproducción continua de canciones afines sin pausas",
                                         fontSize = 11.sp,
-                                        color = textSub
+                                        color = Color.White.copy(alpha = 0.85f)
                                     )
                                 }
                             }
@@ -1901,30 +1910,30 @@ private fun SimilarTracksSheet(
                                     Icon(
                                         painter = painterResource(id = R.drawable.ic_radio),
                                         contentDescription = null,
-                                        tint = accent,
+                                        tint = safeAccent,
                                         modifier = Modifier.size(36.dp)
                                     )
                                     Text(
                                         text = "Esta canción aún no tiene afinidad generada.",
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = textPrimary,
+                                        color = Color.White,
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
                                         text = "Genera las recomendaciones de tu música para descubrir pistas parecidas y activar la radio infinita.",
                                         fontSize = 12.sp,
-                                        color = textSub,
+                                        color = Color.White.copy(alpha = 0.85f),
                                         textAlign = TextAlign.Center,
                                         lineHeight = 18.sp
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = accent,
+                                        color = safeAccent,
                                         modifier = Modifier.clickable { onNavigateToRecommendations() }
                                     ) {
                                         Text(
-                                            text = "Ir a Recomendaciones",
+                                            text = "Ir a Recommendations",
                                             color = Color.Black,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
@@ -2235,6 +2244,7 @@ private fun PlayerOptionsSheet(
     onSetCrossfadeDuration: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val safeAccent = remember(accent) { ensureVisibleAccent(accent, minLuminance = 0.65f) }
     var audioTab by remember { mutableIntStateOf(0) }
 
     androidx.compose.ui.window.Dialog(
@@ -2326,13 +2336,15 @@ private fun PlayerOptionsSheet(
                                     Row(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .background(Color.White.copy(alpha = 0.12f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                                             .padding(2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (audioTab == 0) accent else Color.Transparent,
+                                            color = if (audioTab == 0) Color.White else Color.Transparent,
+                                            border = if (audioTab == 0) BorderStroke(1.dp, Color.White) else null,
                                             modifier = Modifier
                                                 .clickable { audioTab = 0 }
                                                 .height(26.dp)
@@ -2342,13 +2354,14 @@ private fun PlayerOptionsSheet(
                                                     text = "${playbackSpeed}×",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (audioTab == 0) Color.Black else textSub
+                                                    color = if (audioTab == 0) Color.Black else Color.White
                                                 )
                                             }
                                         }
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (audioTab == 1) accent else Color.Transparent,
+                                            color = if (audioTab == 1) Color.White else Color.Transparent,
+                                            border = if (audioTab == 1) BorderStroke(1.dp, Color.White) else null,
                                             modifier = Modifier
                                                 .clickable { audioTab = 1 }
                                                 .height(26.dp)
@@ -2358,7 +2371,7 @@ private fun PlayerOptionsSheet(
                                                     text = if (crossfadeSeconds == 0) "Gapless" else "${crossfadeSeconds}s",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (audioTab == 1) Color.Black else textSub
+                                                    color = if (audioTab == 1) Color.Black else Color.White
                                                 )
                                             }
                                         }
