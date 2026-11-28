@@ -131,6 +131,7 @@ class PlayerViewModel : ViewModel() {
     var duration by mutableLongStateOf(0L)
     var isShuffleEnabled by mutableStateOf(false)
     var isInfiniteRadioEnabled by mutableStateOf(false)
+    var selectedMainTab by mutableStateOf<String?>(null)
     var sleepTimerMinutes by mutableStateOf<Int?>(null)
     var sleepTimerRemainingSeconds by mutableStateOf<Long?>(null)
     private var sleepTimerJob: kotlinx.coroutines.Job? = null

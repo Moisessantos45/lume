@@ -758,6 +758,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     val TextPrimary = Color(0xFFFBF8F5)
     val TextSub = Color(0xCCDDD2C8)
 
+    var dragAmountY by remember { mutableStateOf(0f) }
     var dragAmountX by remember { mutableStateOf(0f) }
     val coroutineScope = rememberCoroutineScope()
     val dragOffsetY = remember { Animatable(0f) }
@@ -828,7 +829,9 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = {
-                        val isHorizontal = kotlin.math.abs(dragAmountX) > kotlin.math.abs(dragOffsetY.value)
+                        val totalX = kotlin.math.abs(dragAmountX)
+                        val totalY = kotlin.math.abs(dragAmountY)
+                        val isHorizontal = totalX > totalY && totalX > 80f
                         if (isHorizontal) {
                             if (dragAmountX > 100f) {
                                 viewModel.previous()
@@ -837,21 +840,24 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             }
                             coroutineScope.launch { dragOffsetY.animateTo(0f) }
                         } else {
-                            if (dragOffsetY.value > 300f) {
+                            if (dragOffsetY.value > 250f) {
                                 navigator.pop()
                             } else {
                                 coroutineScope.launch { dragOffsetY.animateTo(0f) }
                             }
                         }
                         dragAmountX = 0f
+                        dragAmountY = 0f
                     },
                     onDragCancel = {
                         coroutineScope.launch { dragOffsetY.animateTo(0f) }
                         dragAmountX = 0f
+                        dragAmountY = 0f
                     },
                     onDrag = { change, dragAmountDelta ->
                         change.consume()
                         dragAmountX += dragAmountDelta.x
+                        dragAmountY += dragAmountDelta.y
                         if (dragAmountDelta.y > 0f || dragOffsetY.value > 0f) {
                             coroutineScope.launch {
                                 dragOffsetY.snapTo(maxOf(0f, dragOffsetY.value + dragAmountDelta.y))
@@ -1656,6 +1662,11 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     viewModel.startSongRadio(track)
                     showSimilarSongs = false
                 },
+                onNavigateToRecommendations = {
+                    showSimilarSongs = false
+                    viewModel.selectedMainTab = "Recomendaciones"
+                    navigator.pop()
+                },
                 onDismiss = { showSimilarSongs = false }
             )
         }
@@ -1721,6 +1732,7 @@ private fun SimilarTracksSheet(
     textSub: Color,
     onTrackSelect: (Track) -> Unit,
     onStartRadio: () -> Unit = {},
+    onNavigateToRecommendations: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     androidx.compose.ui.window.Dialog(
@@ -1879,17 +1891,47 @@ private fun SimilarTracksSheet(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(180.dp)
-                                    .padding(horizontal = 16.dp),
+                                    .padding(vertical = 24.dp, horizontal = 16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = "Esta canción aún no tiene un vector de embeddings en la base de datos.\n\nVe a la pestaña \"Vectors\" para importar tu archivo generado en Python.",
-                                    fontSize = 13.sp,
-                                    color = textSub,
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = 20.sp
-                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_radio),
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "Esta canción aún no tiene afinidad generada.",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Genera las recomendaciones de tu música para descubrir pistas parecidas y activar la radio infinita.",
+                                        fontSize = 12.sp,
+                                        color = textSub,
+                                        textAlign = TextAlign.Center,
+                                        lineHeight = 18.sp
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = accent,
+                                        modifier = Modifier.clickable { onNavigateToRecommendations() }
+                                    ) {
+                                        Text(
+                                            text = "Ir a Recomendaciones",
+                                            color = Color.Black,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                         similarTracks.isEmpty() -> {

@@ -28,7 +28,8 @@
 - **Diseño Moderno:**
   - **Modo Vertical:** Carátula cuadrada con esquinas pronunciadas o vista alternativa en forma de silueta orgánica (blob).
   - **Modo Horizontal (Landscape):** Relación de aspecto panorámica 16:9 con controles optimizados para uso en coche o sobre mesa.
-- **Microinteracciones y Gestos:** Desliza hacia abajo para minimizar el reproductor, desliza horizontalmente para cambiar de pista.
+- **Microinteracciones y Gestos:** Desliza hacia abajo para minimizar el reproductor; desliza horizontalmente de izquierda a derecha para alternar de canción de forma precisa evitando saltos accidentales por gestos verticales.
+- **Navegación Limpia y Minimalista:** Pestañas superiores esenciales (`All Songs`, `Last`, `Favorites`, `Playlists`, `Recomendaciones`, `Stats`, `Audio`), integrando vistas de Artistas y Álbumes de manera organizada dentro de `Playlists`.
 - **MiniPlayer con Glassmorphism:** Barra flotante minimalista con indicador de reproducción y controles rápidos.
 
 ### 🎶 Reproducción y Sonido
