@@ -2052,6 +2052,10 @@ private fun SleepTimerSheet(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val sheetMaxHeight = if (isLandscape) 0.90f else 0.75f
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2064,7 +2068,8 @@ private fun SleepTimerSheet(
         ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth(if (isLandscape) 0.70f else 1f)
+                    .fillMaxHeight(sheetMaxHeight)
                     .clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null,
@@ -2076,7 +2081,7 @@ private fun SleepTimerSheet(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
                     Box(
@@ -2117,47 +2122,53 @@ private fun SleepTimerSheet(
                         }
                     }
 
-                    if (currentMinutes != null) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        val timeStr = if (remainingSeconds != null && remainingSeconds > 0) {
-                            val mins = remainingSeconds / 60
-                            val secs = remainingSeconds % 60
-                            "%02d:%02d restante".format(mins, secs)
-                        } else {
-                            if (currentMinutes == 0) "Al terminar pista actual" else "Activo"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = accent.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Temporizador: $timeStr",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = accent
-                                )
-                                Text(
-                                    text = "Fade-out suave 15s",
-                                    fontSize = 11.sp,
-                                    color = textSub
-                                )
-                            }
-                        }
-                    }
-
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        options.forEach { (mins, label) ->
-                            val isSelected = currentMinutes == mins
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        if (currentMinutes != null) {
+                            val timeStr = if (remainingSeconds != null && remainingSeconds > 0) {
+                                val mins = remainingSeconds / 60
+                                val secs = remainingSeconds % 60
+                                "%02d:%02d restante".format(mins, secs)
+                            } else {
+                                if (currentMinutes == 0) "Al terminar pista actual" else "Activo"
+                            }
                             Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = accent.copy(alpha = 0.15f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Temporizador: $timeStr",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = accent
+                                    )
+                                    Text(
+                                        text = "Fade-out suave 15s",
+                                        fontSize = 11.sp,
+                                        color = textSub
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            options.forEach { (mins, label) ->
+                                val isSelected = currentMinutes == mins
+                                Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isSelected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
                                 border = BorderStroke(
@@ -2192,32 +2203,33 @@ private fun SleepTimerSheet(
                                 }
                             }
                         }
+                    }
 
-                        if (currentMinutes != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.Red.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.35f)),
+                    if (currentMinutes != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Red.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCancelTimer() }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onCancelTimer() }
+                                    .padding(vertical = 12.dp)
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp)
-                                ) {
-                                    Text(
-                                        text = "Desactivar temporizador",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFF6B6B)
-                                    )
-                                }
+                                Text(
+                                    text = "Desactivar temporizador",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFF6B6B)
+                                )
                             }
                         }
+                    }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                 }
@@ -2251,6 +2263,10 @@ private fun PlayerOptionsSheet(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val sheetMaxHeight = if (isLandscape) 0.90f else 0.75f
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2263,7 +2279,8 @@ private fun PlayerOptionsSheet(
         ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth(if (isLandscape) 0.70f else 1f)
+                    .fillMaxHeight(sheetMaxHeight)
                     .clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null,
@@ -2275,7 +2292,7 @@ private fun PlayerOptionsSheet(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
                     Box(
@@ -2310,7 +2327,13 @@ private fun PlayerOptionsSheet(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = Color.White.copy(alpha = 0.05f),
