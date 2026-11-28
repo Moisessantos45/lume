@@ -269,7 +269,11 @@ fun SpeedSelector(
             val isActive = currentSpeed == speed
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = if (isActive) accent else Color.White.copy(alpha = 0.12f),
+                color = if (isActive) Color.White else Color.White.copy(alpha = 0.22f),
+                border = BorderStroke(
+                    1.dp,
+                    if (isActive) Color.White else Color.White.copy(alpha = 0.40f)
+                ),
                 modifier = Modifier
                     .clickable { onSpeedSelected(speed) }
                     .height(28.dp)
@@ -282,8 +286,8 @@ fun SpeedSelector(
                         text = if (speed == speed.toLong().toFloat()) "${speed.toLong()}×"
                                else "${speed}×",
                         fontSize = 12.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isActive) Color.Black else textPrimary.copy(alpha = 0.85f)
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isActive) Color.Black else Color.White
                     )
                 }
             }
@@ -311,7 +315,11 @@ fun CrossfadeSelector(
             val isActive = currentCrossfade == seconds
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = if (isActive) accent else Color.White.copy(alpha = 0.12f),
+                color = if (isActive) Color.White else Color.White.copy(alpha = 0.22f),
+                border = BorderStroke(
+                    1.dp,
+                    if (isActive) Color.White else Color.White.copy(alpha = 0.40f)
+                ),
                 modifier = Modifier
                     .clickable { onCrossfadeSelected(seconds) }
                     .height(28.dp)
@@ -323,8 +331,8 @@ fun CrossfadeSelector(
                     Text(
                         text = if (seconds == 0) "Gapless" else "${seconds}s",
                         fontSize = 12.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isActive) Color.Black else textPrimary.copy(alpha = 0.85f)
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isActive) Color.Black else Color.White
                     )
                 }
             }
@@ -654,6 +662,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
 
     var showSimilarSongs by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showPlayerOptionsSheet by remember { mutableStateOf(false) }
     var similarTracks by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf<List<SimilarTrack>>(emptyList()) }
     var isLoadingSimilar by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf(false) }
     var hasVectorForCurrentTrack by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf(true) }
@@ -964,7 +973,8 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.12f),
+                            color = Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable { debouncer.guard("pop") { navigator.pop() } }) {
@@ -996,26 +1006,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (showSimilarSongs) visibleAccent else Color.White.copy(alpha = 0.18f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (showSimilarSongs) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                                ),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                    debouncer.guard("similarSongsToggle") { showSimilarSongs = !showSimilarSongs }
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Search,
-                                        contentDescription = "Sugerencias",
-                                        tint = if (showSimilarSongs) Color.Black else Color.White,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
                                 color = if (showLyrics) visibleAccent else Color.White.copy(alpha = 0.18f),
                                 border = BorderStroke(
                                     1.dp,
@@ -1036,64 +1026,21 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             }
                             Surface(
                                 shape = CircleShape,
-                                color = if (viewModel.isInfiniteRadioEnabled) visibleAccent else Color.White.copy(alpha = 0.18f),
+                                color = if (viewModel.isInfiniteRadioEnabled || viewModel.sleepTimerMinutes != null) visibleAccent else Color.White.copy(alpha = 0.18f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (viewModel.isInfiniteRadioEnabled) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                                    if (viewModel.isInfiniteRadioEnabled || viewModel.sleepTimerMinutes != null) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
                                 ),
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                    debouncer.guard("infiniteRadioToggle") { viewModel.toggleInfiniteRadio() }
+                                    debouncer.guard("playerOptions") { showPlayerOptionsSheet = true }
                                 }) {
                                     Icon(
-                                        painter = painterResource(id = R.drawable.ic_radio),
-                                        contentDescription = "Radio Infinita",
-                                        tint = if (viewModel.isInfiniteRadioEnabled) Color.Black else Color.White,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = if (viewModel.sleepTimerMinutes != null) visibleAccent else Color.White.copy(alpha = 0.18f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (viewModel.sleepTimerMinutes != null) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                                ),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                    debouncer.guard("sleepTimerToggle") { showSleepTimerSheet = true }
-                                }) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_sleep_timer),
-                                        contentDescription = "Temporizador",
-                                        tint = if (viewModel.sleepTimerMinutes != null) Color.Black else Color.White,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = if (useAltLayout) visibleAccent else Color.White.copy(alpha = 0.18f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (useAltLayout) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                                ),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                    debouncer.guard("layoutSwitch") {
-                                        useAltLayout = !useAltLayout
-                                        prefs.edit().putBoolean("player_alt_layout", useAltLayout).apply()
-                                    }
-                                }) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_layout_switch),
-                                        contentDescription = null,
-                                        tint = if (useAltLayout) Color.Black else Color.White,
-                                        modifier = Modifier.size(18.dp)
+                                        painter = painterResource(id = R.drawable.ic_more_vert),
+                                        contentDescription = "Opciones",
+                                        tint = if (viewModel.isInfiniteRadioEnabled || viewModel.sleepTimerMinutes != null) Color.Black else Color.White,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -1293,7 +1240,8 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.12f),
+                        color = Color.White.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                         modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable { debouncer.guard("pop") { navigator.pop() } }) {
@@ -1305,6 +1253,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             )
                         }
                     }
+
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "REPRODUCIENDO",
@@ -1321,114 +1270,29 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (showSimilarSongs) visibleAccent else Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (showSimilarSongs) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                debouncer.guard("similarSongsToggle") { showSimilarSongs = !showSimilarSongs }
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Sugerencias",
-                                    tint = if (showSimilarSongs) Color.Black else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (showLyrics) visibleAccent else Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (showLyrics) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                debouncer.guard("lyricsToggle") { showLyrics = !showLyrics }
-                            }) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_lyrics),
-                                    contentDescription = "Letras",
-                                    tint = if (showLyrics) Color.Black else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (viewModel.isInfiniteRadioEnabled) visibleAccent else Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (viewModel.isInfiniteRadioEnabled) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                debouncer.guard("infiniteRadioToggle") { viewModel.toggleInfiniteRadio() }
-                            }) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_radio),
-                                    contentDescription = "Radio Infinita",
-                                    tint = if (viewModel.isInfiniteRadioEnabled) Color.Black else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (viewModel.sleepTimerMinutes != null) visibleAccent else Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (viewModel.sleepTimerMinutes != null) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                debouncer.guard("sleepTimerToggle") { showSleepTimerSheet = true }
-                            }) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_sleep_timer),
-                                    contentDescription = "Temporizador",
-                                    tint = if (viewModel.sleepTimerMinutes != null) Color.Black else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (useAltLayout) visibleAccent else Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (useAltLayout) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                                debouncer.guard("layoutSwitch") {
-                                    useAltLayout = !useAltLayout
-                                    prefs.edit().putBoolean("player_alt_layout", useAltLayout).apply()
-                                }
-                            }) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_layout_switch),
-                                    contentDescription = null,
-                                    tint = if (useAltLayout) Color.Black else Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (showLyrics) visibleAccent else Color.White.copy(alpha = 0.18f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (showLyrics) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
+                            debouncer.guard("lyricsToggle") { showLyrics = !showLyrics }
+                        }) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_lyrics),
+                                contentDescription = "Letras",
+                                tint = if (showLyrics) Color.Black else Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 AnimatedContent(
                     targetState = showLyrics,
@@ -1579,6 +1443,18 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                 tint = if (track.isFavorite) Color(0xFFFF4081) else TextSub.copy(alpha = 0.8f)
                             )
                         }
+
+                        IconButton(
+                            onClick = { debouncer.guard("playerOptions") { showPlayerOptionsSheet = true } }
+                        ) {
+                            val isOptionsActive = viewModel.isInfiniteRadioEnabled || viewModel.sleepTimerMinutes != null
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_more_vert),
+                                contentDescription = "Opciones",
+                                tint = if (isOptionsActive) visibleAccent else TextSub.copy(alpha = 0.85f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1719,43 +1595,43 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.40f))
                     ) {
                         Row(
                             modifier = Modifier.padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(13.dp),
-                                color = if (audioControlTab == 0) Accent else Color.Transparent,
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (audioControlTab == 0) Color.White else Color.Transparent,
                                 modifier = Modifier
                                     .clickable { audioControlTab = 0 }
-                                    .height(26.dp)
+                                    .height(28.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                                     Text(
                                         text = "Velocidad ${viewModel.playbackSpeed}×",
                                         fontSize = 11.sp,
-                                        fontWeight = if (audioControlTab == 0) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (audioControlTab == 0) Color.Black else TextSub
+                                        fontWeight = if (audioControlTab == 0) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (audioControlTab == 0) Color.Black else Color.White.copy(alpha = 0.85f)
                                     )
                                 }
                             }
                             Surface(
-                                shape = RoundedCornerShape(13.dp),
-                                color = if (audioControlTab == 1) Accent else Color.Transparent,
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (audioControlTab == 1) Color.White else Color.Transparent,
                                 modifier = Modifier
                                     .clickable { audioControlTab = 1 }
-                                    .height(26.dp)
+                                    .height(28.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                                     Text(
                                         text = if (viewModel.crossfadeSeconds == 0) "Gapless" else "Crossfade ${viewModel.crossfadeSeconds}s",
                                         fontSize = 11.sp,
-                                        fontWeight = if (audioControlTab == 1) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (audioControlTab == 1) Color.Black else TextSub
+                                        fontWeight = if (audioControlTab == 1) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (audioControlTab == 1) Color.Black else Color.White.copy(alpha = 0.85f)
                                     )
                                 }
                             }
@@ -1763,7 +1639,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 if (audioControlTab == 0) {
                     SpeedSelector(
@@ -1781,7 +1657,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(18.dp))
             }
         }
 
@@ -1823,6 +1699,31 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     showSleepTimerSheet = false
                 },
                 onDismiss = { showSleepTimerSheet = false }
+            )
+        }
+
+        if (showPlayerOptionsSheet) {
+            PlayerOptionsSheet(
+                isInfiniteRadioEnabled = viewModel.isInfiniteRadioEnabled,
+                sleepTimerMinutes = viewModel.sleepTimerMinutes,
+                useAltLayout = useAltLayout,
+                accent = Accent,
+                textPrimary = TextPrimary,
+                textSub = TextSub,
+                onToggleInfiniteRadio = { viewModel.toggleInfiniteRadio() },
+                onOpenSimilarTracks = {
+                    showPlayerOptionsSheet = false
+                    showSimilarSongs = true
+                },
+                onOpenSleepTimer = {
+                    showPlayerOptionsSheet = false
+                    showSleepTimerSheet = true
+                },
+                onToggleAltLayout = {
+                    useAltLayout = !useAltLayout
+                    prefs.edit().putBoolean("player_alt_layout", useAltLayout).apply()
+                },
+                onDismiss = { showPlayerOptionsSheet = false }
             )
         }
     }
@@ -2286,6 +2187,296 @@ private fun SleepTimerSheet(
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerOptionsSheet(
+    isInfiniteRadioEnabled: Boolean,
+    sleepTimerMinutes: Int?,
+    useAltLayout: Boolean,
+    accent: Color,
+    textPrimary: Color,
+    textSub: Color,
+    onToggleInfiniteRadio: () -> Unit,
+    onOpenSimilarTracks: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onToggleAltLayout: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = Color(0xFF161616),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.3f))
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Opciones de reproducción",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = textSub,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleInfiniteRadio() }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_radio),
+                                        contentDescription = null,
+                                        tint = if (isInfiniteRadioEnabled) accent else textSub,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Radio Infinita",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        Text(
+                                            text = if (isInfiniteRadioEnabled) "Activada (reproduce canciones similares al finalizar)" else "Desactivada",
+                                            fontSize = 12.sp,
+                                            color = textSub
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = isInfiniteRadioEnabled,
+                                    onCheckedChange = { onToggleInfiniteRadio() },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = accent,
+                                        uncheckedThumbColor = Color.White.copy(alpha = 0.6f),
+                                        uncheckedTrackColor = Color.White.copy(alpha = 0.15f)
+                                    )
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenSimilarTracks() }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Canciones Similares (IA)",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        Text(
+                                            text = "Descubre música parecida en tu biblioteca",
+                                            fontSize = 12.sp,
+                                            color = textSub
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_skip_next),
+                                    contentDescription = null,
+                                    tint = textSub.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenSleepTimer() }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_sleep_timer),
+                                        contentDescription = null,
+                                        tint = if (sleepTimerMinutes != null) accent else textSub,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Temporizador de Apagado",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        Text(
+                                            text = if (sleepTimerMinutes != null) "Activo ($sleepTimerMinutes min)" else "Detén la música automáticamente",
+                                            fontSize = 12.sp,
+                                            color = textSub
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_skip_next),
+                                    contentDescription = null,
+                                    tint = textSub.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleAltLayout() }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_layout_switch),
+                                        contentDescription = null,
+                                        tint = if (useAltLayout) accent else textSub,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Diseño de Carátula",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        Text(
+                                            text = if (useAltLayout) "Carátula Redonda / Blob" else "Carátula Clásica Cuadrada",
+                                            fontSize = 12.sp,
+                                            color = textSub
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = useAltLayout,
+                                    onCheckedChange = { onToggleAltLayout() },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = accent,
+                                        uncheckedThumbColor = Color.White.copy(alpha = 0.6f),
+                                        uncheckedTrackColor = Color.White.copy(alpha = 0.15f)
+                                    )
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(10.dp))
                 }
             }
