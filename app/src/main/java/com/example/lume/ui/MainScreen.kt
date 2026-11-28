@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.BorderStroke
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -62,7 +64,8 @@ data class ScreenState(
     val chip: String,
     val artist: String?,
     val album: String?,
-    val playlistId: Long?
+    val playlistId: Long?,
+    val smartPlaylist: String? = null
 )
 
 @Composable
@@ -84,6 +87,8 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     var selectedArtist by remember { mutableStateOf<String?>(null) }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var selectedPlaylistId by remember { mutableStateOf<Long?>(null) }
+    var selectedSmartPlaylist by remember { mutableStateOf<String?>(null) }
+    var showDecadesSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var playlistToEditTitle by remember { mutableStateOf<Playlist?>(null) }
     var showAddSongsDialog by remember { mutableStateOf(false) }
@@ -109,6 +114,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     BackHandler(enabled = selectedArtist != null) { selectedArtist = null }
     BackHandler(enabled = selectedAlbum != null) { selectedAlbum = null }
     BackHandler(enabled = selectedPlaylistId != null) { selectedPlaylistId = null }
+    BackHandler(enabled = selectedSmartPlaylist != null) { selectedSmartPlaylist = null }
     BackHandler(enabled = isSearchActive) { isSearchActive = false; searchQuery = "" }
 
     val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -172,11 +178,11 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         }
                     )
                 }
-            } else if (selectedArtist != null || selectedAlbum != null || selectedPlaylistId != null) {
-                val label = if (selectedPlaylistId != null) {
-                    viewModel.customPlaylists.find { it.id == selectedPlaylistId }?.name ?: "Playlist"
-                } else {
-                    selectedArtist ?: selectedAlbum ?: ""
+            } else if (selectedArtist != null || selectedAlbum != null || selectedPlaylistId != null || selectedSmartPlaylist != null) {
+                val label = when {
+                    selectedSmartPlaylist != null -> viewModel.getSmartPlaylistTitle(selectedSmartPlaylist)
+                    selectedPlaylistId != null -> viewModel.customPlaylists.find { it.id == selectedPlaylistId }?.name ?: "Playlist"
+                    else -> selectedArtist ?: selectedAlbum ?: ""
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -185,7 +191,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 ) {
                     Surface(shape = RoundedCornerShape(20.dp), color = Card, modifier = Modifier.size(40.dp)) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
-                            selectedArtist = null; selectedAlbum = null; selectedPlaylistId = null
+                            selectedArtist = null; selectedAlbum = null; selectedPlaylistId = null; selectedSmartPlaylist = null
                         }) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_arrow_back),
@@ -195,6 +201,19 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         }
                     }
                     Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (selectedSmartPlaylist != null) {
+                        val smartTracks = viewModel.getSmartPlaylistTracks(selectedSmartPlaylist!!, context)
+                        if (smartTracks.isNotEmpty()) {
+                            Surface(shape = RoundedCornerShape(20.dp), color = Accent, modifier = Modifier.size(40.dp)) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
+                                    viewModel.playTrack(smartTracks.first(), smartTracks)
+                                    navigator.pushFade(Screen.Player)
+                                }) {
+                                    Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(22.dp))
+                                }
+                            }
+                        }
+                    }
                     if (selectedPlaylistId != null) {
                         val currentPlaylist = viewModel.customPlaylists.find { it.id == selectedPlaylistId }
                         val tracks = viewModel.selectedPlaylistTracks
@@ -301,7 +320,8 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
             chip = if (isSearchActive) "Search" else selectedChip,
             artist = selectedArtist,
             album = selectedAlbum,
-            playlistId = selectedPlaylistId
+            playlistId = selectedPlaylistId,
+            smartPlaylist = selectedSmartPlaylist
         )
 
         AnimatedContent(
@@ -311,11 +331,30 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     fadeOut(animationSpec = tween(100))
                 )
             },
-            contentKey = { "${it.chip}|${it.artist}|${it.album}|${it.playlistId}" },
+            contentKey = { "${it.chip}|${it.artist}|${it.album}|${it.playlistId}|${it.smartPlaylist}" },
             modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
             label = "library_content_transition"
         ) { state ->
             when {
+                state.smartPlaylist != null -> {
+                    val smartTracks = viewModel.getSmartPlaylistTracks(state.smartPlaylist, context)
+                    val stateList = rememberLazyListState()
+                    TrackListWithFastScroll(
+                        tracks = smartTracks,
+                        listState = stateList,
+                        activeTrackUri = activeTrackUri,
+                        accent = Accent,
+                        textPrimary = TextPrimary,
+                        textSub = TextSub,
+                        debouncer = debouncer,
+                        onTrackSelect = { track ->
+                            viewModel.playTrack(track, smartTracks)
+                            navigator.pushFade(Screen.Player)
+                        },
+                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                        emptyMessage = "No se encontraron canciones para esta lista inteligente"
+                    )
+                }
                 state.playlistId != null -> {
                     val tracks = viewModel.selectedPlaylistTracks
                     val stateList = rememberLazyListState()
@@ -451,6 +490,226 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(bottom = 16.dp, top = 4.dp)
                     ) {
+                        item(span = { GridItemSpan(2) }) {
+                            Text(
+                                text = "Playlists Inteligentes",
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                            )
+                        }
+
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(130.dp)
+                                    .clickable { selectedSmartPlaylist = "forgotten" },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = Card),
+                                border = BorderStroke(1.dp, Color(0xFF6C5CE7).copy(alpha = 0.45f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFF6C5CE7).copy(alpha = 0.22f), Color.Transparent)
+                                            )
+                                        )
+                                        .padding(14.dp)
+                                ) {
+                                    Column(modifier = Modifier.align(Alignment.TopStart)) {
+                                        Text("💎", fontSize = 22.sp)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Joyas Olvidadas",
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Poco escuchadas",
+                                            fontSize = 11.sp,
+                                            color = TextSub,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.align(Alignment.BottomStart),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(painter = painterResource(id = R.drawable.ic_play), contentDescription = null, tint = Color(0xFFA29BFE), modifier = Modifier.size(12.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Auto-generada", fontSize = 10.sp, color = TextSub)
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(130.dp)
+                                    .clickable { selectedSmartPlaylist = "top" },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = Card),
+                                border = BorderStroke(1.dp, Color(0xFFFF7675).copy(alpha = 0.45f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFFFF7675).copy(alpha = 0.22f), Color.Transparent)
+                                            )
+                                        )
+                                        .padding(14.dp)
+                                ) {
+                                    Column(modifier = Modifier.align(Alignment.TopStart)) {
+                                        Text("🔥", fontSize = 22.sp)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Más Escuchadas",
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Tus favoritas en bucle",
+                                            fontSize = 11.sp,
+                                            color = TextSub,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.align(Alignment.BottomStart),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(painter = painterResource(id = R.drawable.ic_play), contentDescription = null, tint = Color(0xFFFF7675), modifier = Modifier.size(12.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Top rotación", fontSize = 10.sp, color = TextSub)
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(130.dp)
+                                    .clickable { showDecadesSheet = true },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = Card),
+                                border = BorderStroke(1.dp, Color(0xFFFDCB6E).copy(alpha = 0.45f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFFFDCB6E).copy(alpha = 0.20f), Color.Transparent)
+                                            )
+                                        )
+                                        .padding(14.dp)
+                                ) {
+                                    Column(modifier = Modifier.align(Alignment.TopStart)) {
+                                        Text("⏳", fontSize = 22.sp)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Por Épocas",
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "80s, 90s, 00s, 10s+",
+                                            fontSize = 11.sp,
+                                            color = TextSub,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.align(Alignment.BottomStart),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(painter = painterResource(id = R.drawable.ic_play), contentDescription = null, tint = Color(0xFFFDCB6E), modifier = Modifier.size(12.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Por década", fontSize = 10.sp, color = TextSub)
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(130.dp)
+                                    .clickable { selectedSmartPlaylist = "recent_added" },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = Card),
+                                border = BorderStroke(1.dp, Color(0xFF00CEC9).copy(alpha = 0.45f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFF00CEC9).copy(alpha = 0.22f), Color.Transparent)
+                                            )
+                                        )
+                                        .padding(14.dp)
+                                ) {
+                                    Column(modifier = Modifier.align(Alignment.TopStart)) {
+                                        Text("🆕", fontSize = 22.sp)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Recién Añadidas",
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            fontSize = 15.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Novedades biblioteca",
+                                            fontSize = 11.sp,
+                                            color = TextSub,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.align(Alignment.BottomStart),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(painter = painterResource(id = R.drawable.ic_play), contentDescription = null, tint = Color(0xFF00CEC9), modifier = Modifier.size(12.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Novedades", fontSize = 10.sp, color = TextSub)
+                                    }
+                                }
+                            }
+                        }
+
+                        item(span = { GridItemSpan(2) }) {
+                            Text(
+                                text = "Mis Listas de Reproducción",
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                            )
+                        }
+
                         item {
                             Card(
                                 modifier = Modifier
@@ -888,6 +1147,147 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 },
                 containerColor = Bg
             )
+        }
+
+        if (showDecadesSheet) {
+            DecadesSheet(
+                decades = viewModel.getAvailableDecades(),
+                accent = Accent,
+                textPrimary = TextPrimary,
+                textSub = TextSub,
+                onSelectDecade = { decadeKey ->
+                    selectedSmartPlaylist = decadeKey
+                    showDecadesSheet = false
+                },
+                onDismiss = { showDecadesSheet = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DecadesSheet(
+    decades: List<Pair<String, String>>,
+    accent: Color,
+    textPrimary: Color,
+    textSub: Color,
+    onSelectDecade: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = Color(0xFF161616),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.3f))
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Seleccionar Época",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Cerrar",
+                                tint = textSub,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    if (decades.isEmpty()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp)
+                        ) {
+                            Text(
+                                text = "No se encontraron etiquetas de año en tus canciones",
+                                fontSize = 13.sp,
+                                color = textSub
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            decades.forEach { (key, label) ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.05f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectDecade(key) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_play),
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
         }
     }
 }

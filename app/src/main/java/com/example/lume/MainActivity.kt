@@ -1096,6 +1096,86 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
+    fun getSmartPlaylistTitle(type: String?): String {
+        return when (type) {
+            "forgotten" -> "Joyas Olvidadas"
+            "top" -> "Más Escuchadas"
+            "recent_added" -> "Recién Añadidas"
+            "decade_80_90" -> "Años 80s y 90s"
+            "decade_00" -> "Años 2000s"
+            "decade_10" -> "Años 2010s"
+            "decade_20" -> "Época 2020+"
+            else -> "Playlist Inteligente"
+        }
+    }
+
+    fun getAvailableDecades(): List<Pair<String, String>> {
+        val all = playlist.toList()
+        val list = mutableListOf<Pair<String, String>>()
+        val count8090 = all.count { it.year != null && it.year in 1980..1999 }
+        if (count8090 > 0) list.add("decade_80_90" to "Años 80s y 90s ($count8090)")
+        val count00 = all.count { it.year != null && it.year in 2000..2009 }
+        if (count00 > 0) list.add("decade_00" to "Años 2000s ($count00)")
+        val count10 = all.count { it.year != null && it.year in 2010..2019 }
+        if (count10 > 0) list.add("decade_10" to "Años 2010s ($count10)")
+        val count20 = all.count { it.year != null && it.year >= 2020 }
+        if (count20 > 0) list.add("decade_20" to "Época 2020+ ($count20)")
+        return list
+    }
+
+    fun getSmartPlaylistTracks(type: String, context: Context): List<Track> {
+        val all = playlist.toList()
+        if (all.isEmpty()) return emptyList()
+
+        return when (type) {
+            "forgotten" -> {
+                val statsPrefs = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
+                val rawPlayCounts = statsPrefs.getString("song_play_counts", null)
+                val playCounts = mutableMapOf<String, Int>()
+                if (rawPlayCounts != null) {
+                    try {
+                        val json = org.json.JSONObject(rawPlayCounts)
+                        json.keys().forEach { k -> playCounts[k] = json.optInt(k, 0) }
+                    } catch (_: Exception) {}
+                }
+                all.filter { (playCounts[it.uri] ?: 0) <= 1 }
+                    .sortedWith(compareByDescending<Track> { it.isFavorite }.thenBy { it.title.lowercase() })
+                    .take(60)
+            }
+            "top" -> {
+                val statsPrefs = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
+                val rawPlayCounts = statsPrefs.getString("song_play_counts", null)
+                val playCounts = mutableMapOf<String, Int>()
+                if (rawPlayCounts != null) {
+                    try {
+                        val json = org.json.JSONObject(rawPlayCounts)
+                        json.keys().forEach { k -> playCounts[k] = json.optInt(k, 0) }
+                    } catch (_: Exception) {}
+                }
+                val topList = all.filter { (playCounts[it.uri] ?: 0) > 0 }
+                    .sortedByDescending { playCounts[it.uri] ?: 0 }
+                    .take(60)
+                if (topList.isNotEmpty()) topList else all.take(25)
+            }
+            "recent_added" -> {
+                if (recentTracks.isNotEmpty()) recentTracks.take(60) else all.takeLast(60).reversed()
+            }
+            "decade_80_90" -> {
+                all.filter { it.year != null && it.year in 1980..1999 }.sortedBy { it.year }
+            }
+            "decade_00" -> {
+                all.filter { it.year != null && it.year in 2000..2009 }.sortedBy { it.year }
+            }
+            "decade_10" -> {
+                all.filter { it.year != null && it.year in 2010..2019 }.sortedBy { it.year }
+            }
+            "decade_20" -> {
+                all.filter { it.year != null && it.year >= 2020 }.sortedBy { it.year }
+            }
+            else -> all
+        }
+    }
+
     fun resetStats(context: Context) {
         val statsPrefs = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
         statsPrefs.edit().clear().apply()

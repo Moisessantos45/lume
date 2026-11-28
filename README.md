@@ -46,6 +46,12 @@
 - **Desplazamiento Automático Suave:** Centrado automático continuo de la letra en pantalla.
 - **Mini Overlay de Letras:** Indicador flotante del verso actual sobre la carátula del álbum en la vista principal.
 
+### 📂 Playlists Inteligentes y Dinámicas
+- **💎 Joyas Olvidadas:** Algoritmo dinámico que identifica pistas con baja rotación o cero reproducciones para redescubrir tesoros ocultos de tu colección.
+- **🔥 Más Escuchadas (Top Hits):** Colección automática de tus canciones con mayor frecuencia y tiempo de reproducción acumulado.
+- **⏳ Por Épocas (Décadas):** Clasificación automática por períodos musicales (*80s/90s*, *2000s*, *2010s*, *2020+*) basada en metadatos ID3 de año.
+- **🆕 Recién Añadidas:** Acceso instantáneo a las últimas canciones importadas a la biblioteca.
+
 ### ✨ Sugerencias Inteligentes y Búsqueda Vectorial (v5.0+)
 - **Vectorización en la Nube con API:** Integración directa con el servicio de vectorización [LumeVec](https://github.com/Moisessantos45/LumeVec) para generar y sincronizar embeddings sin requerir procesos locales manuales.
 - **Embeddings Multilingües:** Basado en SentenceTransformers (`paraphrase-multilingual-MiniLM-L12-v2`, 384 dimensiones) para capturar afinidad semántica y de metadatos.
