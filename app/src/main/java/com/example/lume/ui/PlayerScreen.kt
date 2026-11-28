@@ -323,7 +323,7 @@ fun LyricsView(
     if (lyrics == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = "🎵 Sin letra disponible\npara esta canción",
+                text = "Sin letra disponible\npara esta canción",
                 fontSize = 16.sp,
                 color = textSub,
                 textAlign = TextAlign.Center,
@@ -336,7 +336,7 @@ fun LyricsView(
     if (lyrics.instrumental) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = "🎶 Canción instrumental",
+                text = "Canción instrumental",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Medium,
                 color = textSub,
@@ -702,6 +702,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
 
     val Bg = animatedBg
     val Accent = animatedAccent
+    val visibleAccent = remember(Accent) { ensureVisibleAccent(Accent, minLuminance = 0.58f) }
     val TextPrimary = Color(0xFFFBF8F5)
     val TextSub = Color(0xCCDDD2C8)
 
@@ -952,30 +953,51 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (showSimilarSongs) Accent else Color.White.copy(alpha = 0.12f),
-                                border = if (showSimilarSongs) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null,
+                                color = if (showSimilarSongs) visibleAccent else Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (showSimilarSongs) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
                                     debouncer.guard("similarSongsToggle") { showSimilarSongs = !showSimilarSongs }
                                 }) {
-                                    Text(text = "✨", fontSize = 14.sp)
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Sugerencias",
+                                        tint = if (showSimilarSongs) Color.Black else Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
                                 }
                             }
                             Surface(
                                 shape = CircleShape,
-                                color = if (showLyrics) Accent else Color.White.copy(alpha = 0.12f),
+                                color = if (showLyrics) visibleAccent else Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (showLyrics) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
                                     debouncer.guard("lyricsToggle") { showLyrics = !showLyrics }
                                 }) {
-                                    Text(text = "🎵", fontSize = 14.sp)
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_lyrics),
+                                        contentDescription = "Letras",
+                                        tint = if (showLyrics) Color.Black else Color.White,
+                                        modifier = Modifier.size(17.dp)
+                                    )
                                 }
                             }
                             Surface(
                                 shape = CircleShape,
-                                color = if (useAltLayout) Accent else Color.White.copy(alpha = 0.12f),
+                                color = if (useAltLayout) visibleAccent else Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (useAltLayout) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                                ),
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
@@ -987,7 +1009,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                     Icon(
                                         painter = painterResource(id = R.drawable.ic_layout_switch),
                                         contentDescription = null,
-                                        tint = if (useAltLayout) Color.White else TextPrimary,
+                                        tint = if (useAltLayout) Color.Black else Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1219,36 +1241,51 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
                             shape = CircleShape,
-                            color = if (showSimilarSongs) Accent else Color.White.copy(alpha = 0.12f),
-                            border = if (showSimilarSongs) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null,
+                            color = if (showSimilarSongs) visibleAccent else Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (showSimilarSongs) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                            ),
                             modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
                                 debouncer.guard("similarSongsToggle") { showSimilarSongs = !showSimilarSongs }
                             }) {
-                                Text(
-                                    text = "✨",
-                                    fontSize = 15.sp
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Sugerencias",
+                                    tint = if (showSimilarSongs) Color.Black else Color.White,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                         Surface(
                             shape = CircleShape,
-                            color = if (showLyrics) Accent else Color.White.copy(alpha = 0.12f),
+                            color = if (showLyrics) visibleAccent else Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (showLyrics) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                            ),
                             modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
                                 debouncer.guard("lyricsToggle") { showLyrics = !showLyrics }
                             }) {
-                                Text(
-                                    text = "🎵",
-                                    fontSize = 15.sp
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_lyrics),
+                                    contentDescription = "Letras",
+                                    tint = if (showLyrics) Color.Black else Color.White,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                         Surface(
                             shape = CircleShape,
-                            color = if (useAltLayout) Accent else Color.White.copy(alpha = 0.12f),
+                            color = if (useAltLayout) visibleAccent else Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (useAltLayout) Color.White.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.35f)
+                            ),
                             modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.clickable {
@@ -1260,7 +1297,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                 Icon(
                                     painter = painterResource(id = R.drawable.ic_layout_switch),
                                     contentDescription = null,
-                                    tint = if (useAltLayout) Color.White else TextPrimary,
+                                    tint = if (useAltLayout) Color.Black else Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
