@@ -37,6 +37,7 @@
 - **Smart Shuffle (Aleatorio Inteligente):** Reproducción aleatoria inteligente que pondera tus canciones favoritas y frecuencias de escucha sin repetir canciones seguidas.
 - **Radio Infinita (Autoplay por Vectores):** Continuación automática de la reproducción al finalizar la cola, agregando dinámicamente temas afines calculados en segundo plano sin cortes.
 - **Temporizador de Apagado (Sleep Timer):** Apagado automático configurable (15, 30, 45, 60 minutos o al finalizar la canción actual) con atenuación progresiva (*fade-out* suave en los últimos 15 segundos) para conciliar el sueño sin cortes bruscos.
+- **Crossfade y Reproducción Gapless:** Transición continua sin silencios (*Gapless Playback puro*) mediante pre-buffering en ExoPlayer o fundido cruzado regulable (2s, 4s, 6s, 8s, 12s) con curvas de atenuación suave para cambios acústicos fluidos entre pistas.
 - **Selector de Velocidad:** Ajusta el tempo de reproducción desde `0.5x` hasta `2.0x`.
 
 ### 📜 Letras Sincronizadas e Interactivas (LRC)

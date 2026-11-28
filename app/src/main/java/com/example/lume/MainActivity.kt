@@ -134,6 +134,9 @@ class PlayerViewModel : ViewModel() {
     var sleepTimerMinutes by mutableStateOf<Int?>(null)
     var sleepTimerRemainingSeconds by mutableStateOf<Long?>(null)
     private var sleepTimerJob: kotlinx.coroutines.Job? = null
+    var crossfadeSeconds by mutableIntStateOf(0)
+    private var isCrossfading = false
+    private var crossfadeRampJob: kotlinx.coroutines.Job? = null
     var isLoading by mutableStateOf(false)
     var loadingProgress by mutableIntStateOf(0)
     var isSyncing by mutableStateOf(false)
@@ -225,6 +228,34 @@ class PlayerViewModel : ViewModel() {
         override fun onIsPlayingChanged(playing: Boolean) {
             this@PlayerViewModel.isPlaying = playing
         }
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                val currentUri = mediaItem?.localConfiguration?.uri?.toString()
+                val foundIdx = if (currentUri != null) playbackQueue.indexOfFirst { it.uri == currentUri } else -1
+                val newIdx = if (foundIdx != -1) foundIdx else ((currentTrackIndex + 1) % playbackQueue.size)
+                if (newIdx in playbackQueue.indices) {
+                    currentTrackIndex = newIdx
+                    val track = playbackQueue[newIdx]
+                    appContext?.let { ctx ->
+                        SmartShuffleService.instance.recordPlay(track, ctx)
+                        ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("last_track_uri", track.uri)
+                            .putLong("last_track_position", 0L)
+                            .apply()
+                    }
+                    playedUris.add(track.uri)
+                    synchronized(sessionHistoryUris) {
+                        sessionHistoryUris.remove(track.uri)
+                        sessionHistoryUris.add(track.uri)
+                        if (sessionHistoryUris.size > 25) sessionHistoryUris.removeAt(0)
+                    }
+                    if (crossfadeSeconds == 0) {
+                        prepareNextGaplessTrack()
+                    }
+                }
+            }
+        }
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_READY) {
                 val d = exoPlayer?.duration ?: 0L
@@ -306,6 +337,7 @@ class PlayerViewModel : ViewModel() {
 
                 val prefs = context.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
                 isInfiniteRadioEnabled = prefs.getBoolean("infinite_radio_enabled", false)
+                crossfadeSeconds = prefs.getInt("crossfade_seconds", 0)
                 val lastUri = prefs.getString("last_track_uri", null)
                 val lastPos = prefs.getLong("last_track_position", 0L)
                 if (lastUri != null) {
@@ -524,7 +556,7 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
-    fun playTrack(index: Int) {
+    fun playTrack(index: Int, isCrossfade: Boolean = false) {
         if (!debouncer.tryAcquire("playTrack")) return
         if (index in playbackQueue.indices) {
             currentTrackIndex = index
@@ -550,9 +582,7 @@ class PlayerViewModel : ViewModel() {
                 .setMediaMetadata(metadata)
                 .build()
             exoPlayer?.apply {
-                if (sleepTimerRemainingSeconds == null || (sleepTimerRemainingSeconds ?: 0L) > 15L) {
-                    volume = 1f
-                }
+                clearMediaItems()
                 setMediaItem(mediaItem)
                 repeatMode = when (this@PlayerViewModel.repeatMode) {
                     RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -561,7 +591,34 @@ class PlayerViewModel : ViewModel() {
                 }
                 seekTo(0, 0L)
                 prepare()
-                play()
+                if (isCrossfade || isCrossfading) {
+                    volume = 0f
+                    play()
+                    crossfadeRampJob?.cancel()
+                    crossfadeRampJob = scope.launch(Dispatchers.Main) {
+                        val durationRamp = (crossfadeSeconds * 400L).coerceIn(400L, 2500L)
+                        val steps = 16
+                        val stepDelay = durationRamp / steps
+                        for (i in 1..steps) {
+                            kotlinx.coroutines.delay(stepDelay)
+                            if (sleepTimerRemainingSeconds == null || (sleepTimerRemainingSeconds ?: 0L) > 15L) {
+                                exoPlayer?.volume = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                            }
+                        }
+                        if (sleepTimerRemainingSeconds == null || (sleepTimerRemainingSeconds ?: 0L) > 15L) {
+                            exoPlayer?.volume = 1f
+                        }
+                        isCrossfading = false
+                    }
+                } else {
+                    if (sleepTimerRemainingSeconds == null || (sleepTimerRemainingSeconds ?: 0L) > 15L) {
+                        volume = 1f
+                    }
+                    play()
+                }
+                if (crossfadeSeconds == 0) {
+                    prepareNextGaplessTrack()
+                }
             }
             appContext?.let {
                 SmartShuffleService.instance.recordPlay(track, it)
@@ -580,12 +637,12 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
-    fun playTrack(track: Track, newQueue: List<Track>) {
+    fun playTrack(track: Track, newQueue: List<Track>, isCrossfade: Boolean = false) {
         playbackQueue.clear()
         playbackQueue.addAll(newQueue)
         val index = playbackQueue.indexOfFirst { it.uri == track.uri }
         if (index != -1) {
-            playTrack(index)
+            playTrack(index, isCrossfade)
         }
     }
 
@@ -631,10 +688,11 @@ class PlayerViewModel : ViewModel() {
     fun next(isAutoEnd: Boolean = false) {
         if (!debouncer.tryAcquire("next")) return
         if (playbackQueue.isEmpty()) return
+        val crossfadeFlag = isCrossfading || (!isAutoEnd && crossfadeSeconds > 0 && isPlaying)
 
         if (isAutoEnd) {
             if (repeatMode == RepeatMode.ONE) {
-                playTrack(currentTrackIndex)
+                playTrack(currentTrackIndex, crossfadeFlag)
                 return
             }
             if (repeatMode == RepeatMode.OFF) {
@@ -653,7 +711,7 @@ class PlayerViewModel : ViewModel() {
                                 if (nextTrack != null) {
                                     withContext(Dispatchers.Main) {
                                         playbackQueue.add(nextTrack)
-                                        playTrack(playbackQueue.size - 1)
+                                        playTrack(playbackQueue.size - 1, crossfadeFlag)
                                     }
                                 } else {
                                     withContext(Dispatchers.Main) {
@@ -684,12 +742,12 @@ class PlayerViewModel : ViewModel() {
                     if (nextTrack != null) {
                         withContext(Dispatchers.Main) {
                             playbackQueue.add(nextTrack)
-                            playTrack(playbackQueue.size - 1)
+                            playTrack(playbackQueue.size - 1, crossfadeFlag)
                         }
                     } else {
                         withContext(Dispatchers.Main) {
                             val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
-                            playTrack(nextIndex)
+                            playTrack(nextIndex, crossfadeFlag)
                         }
                     }
                 }
@@ -705,16 +763,16 @@ class PlayerViewModel : ViewModel() {
                 if (nextUri != null) {
                     val idx = playbackQueue.indexOfFirst { it.uri == nextUri }
                     if (idx != -1) {
-                        playTrack(idx)
+                        playTrack(idx, crossfadeFlag)
                         return
                     }
                 }
             }
             val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
-            playTrack(nextIndex)
+            playTrack(nextIndex, crossfadeFlag)
         } else {
             val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
-            playTrack(nextIndex)
+            playTrack(nextIndex, crossfadeFlag)
         }
     }
 
@@ -862,6 +920,19 @@ class PlayerViewModel : ViewModel() {
                 } else if (it.volume < 1f && (sleepTimerRemainingSeconds ?: 0L) > 15L) {
                     it.volume = 1f
                 }
+            } else if (crossfadeSeconds > 0 && d > (crossfadeSeconds * 1000L) && currentPosition > 2000L && !isCrossfading) {
+                val remainingMs = d - currentPosition
+                val fadeMs = crossfadeSeconds * 1000L
+                if (sleepTimerMinutes == null || (sleepTimerRemainingSeconds ?: 99L) > 15L) {
+                    if (remainingMs in 351..fadeMs) {
+                        val factor = (remainingMs.toFloat() / fadeMs).coerceIn(0f, 1f)
+                        it.volume = factor
+                    } else if (remainingMs in 1..350) {
+                        isCrossfading = true
+                        it.volume = 0f
+                        next(isAutoEnd = true)
+                    }
+                }
             }
 
             if (currentTrackIndex in playbackQueue.indices) {
@@ -965,6 +1036,64 @@ class PlayerViewModel : ViewModel() {
         sleepTimerMinutes = null
         sleepTimerRemainingSeconds = null
         exoPlayer?.volume = 1f
+    }
+
+    fun setCrossfadeDuration(seconds: Int) {
+        crossfadeSeconds = seconds
+        appContext?.let { ctx ->
+            ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putInt("crossfade_seconds", seconds)
+                .apply()
+        }
+        if (seconds == 0) {
+            prepareNextGaplessTrack()
+        } else {
+            exoPlayer?.let { player ->
+                while (player.mediaItemCount > 1) {
+                    player.removeMediaItem(player.mediaItemCount - 1)
+                }
+            }
+        }
+    }
+
+    fun getNextTrackIndexPreview(): Int? {
+        if (playbackQueue.isEmpty()) return null
+        if (repeatMode == RepeatMode.ONE) return currentTrackIndex
+        if (isShuffleEnabled) {
+            val currentUri = playbackQueue.getOrNull(currentTrackIndex)?.uri ?: ""
+            val candidates = playbackQueue.map { it.uri }
+            val nextUri = appContext?.let { ctx ->
+                SmartShuffleService.instance.nextSmartSong(currentUri, candidates, playedUris, ctx)
+            }
+            if (nextUri != null) {
+                val idx = playbackQueue.indexOfFirst { it.uri == nextUri }
+                if (idx != -1) return idx
+            }
+        }
+        if (repeatMode == RepeatMode.OFF && currentTrackIndex >= playbackQueue.size - 1 && !isInfiniteRadioEnabled) {
+            return null
+        }
+        return (currentTrackIndex + 1) % playbackQueue.size
+    }
+
+    private fun prepareNextGaplessTrack() {
+        val player = exoPlayer ?: return
+        if (crossfadeSeconds != 0) return
+        if (player.mediaItemCount > 1) return
+        val nextIdx = getNextTrackIndexPreview() ?: return
+        if (nextIdx in playbackQueue.indices) {
+            val nextTrack = playbackQueue[nextIdx]
+            val metadata = androidx.media3.common.MediaMetadata.Builder()
+                .setTitle(nextTrack.title)
+                .setArtist(nextTrack.artist)
+                .build()
+            val mediaItem = MediaItem.Builder()
+                .setUri(Uri.parse(nextTrack.uri))
+                .setMediaMetadata(metadata)
+                .build()
+            player.addMediaItem(mediaItem)
+        }
     }
 
     fun resetStats(context: Context) {

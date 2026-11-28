@@ -283,7 +283,48 @@ fun SpeedSelector(
                                else "${speed}×",
                         fontSize = 12.sp,
                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isActive) Color.White else textPrimary.copy(alpha = 0.85f)
+                        color = if (isActive) Color.Black else textPrimary.copy(alpha = 0.85f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val CROSSFADE_OPTIONS = listOf(0, 2, 4, 6, 8, 12)
+
+@Composable
+fun CrossfadeSelector(
+    currentCrossfade: Int,
+    accent: Color,
+    textPrimary: Color,
+    onCrossfadeSelected: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CROSSFADE_OPTIONS.forEach { seconds ->
+            val isActive = currentCrossfade == seconds
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (isActive) accent else Color.White.copy(alpha = 0.12f),
+                modifier = Modifier
+                    .clickable { onCrossfadeSelected(seconds) }
+                    .height(28.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                ) {
+                    Text(
+                        text = if (seconds == 0) "Gapless" else "${seconds}s",
+                        fontSize = 12.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isActive) Color.Black else textPrimary.copy(alpha = 0.85f)
                     )
                 }
             }
@@ -1668,14 +1709,77 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(26.dp))
+                var audioControlTab by remember { mutableIntStateOf(0) }
 
-                SpeedSelector(
-                    currentSpeed = viewModel.playbackSpeed,
-                    accent = Accent,
-                    textPrimary = TextPrimary,
-                    onSpeedSelected = { viewModel.changePlaybackSpeed(it) }
-                )
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(13.dp),
+                                color = if (audioControlTab == 0) Accent else Color.Transparent,
+                                modifier = Modifier
+                                    .clickable { audioControlTab = 0 }
+                                    .height(26.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(
+                                        text = "Velocidad ${viewModel.playbackSpeed}×",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (audioControlTab == 0) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (audioControlTab == 0) Color.Black else TextSub
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(13.dp),
+                                color = if (audioControlTab == 1) Accent else Color.Transparent,
+                                modifier = Modifier
+                                    .clickable { audioControlTab = 1 }
+                                    .height(26.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(
+                                        text = if (viewModel.crossfadeSeconds == 0) "Gapless" else "Crossfade ${viewModel.crossfadeSeconds}s",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (audioControlTab == 1) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (audioControlTab == 1) Color.Black else TextSub
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (audioControlTab == 0) {
+                    SpeedSelector(
+                        currentSpeed = viewModel.playbackSpeed,
+                        accent = Accent,
+                        textPrimary = TextPrimary,
+                        onSpeedSelected = { viewModel.changePlaybackSpeed(it) }
+                    )
+                } else {
+                    CrossfadeSelector(
+                        currentCrossfade = viewModel.crossfadeSeconds,
+                        accent = Accent,
+                        textPrimary = TextPrimary,
+                        onCrossfadeSelected = { viewModel.setCrossfadeDuration(it) }
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
             }
