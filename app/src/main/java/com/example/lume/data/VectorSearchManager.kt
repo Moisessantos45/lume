@@ -657,13 +657,19 @@ object VectorSearchManager {
 
     /**
      * Encuentra las canciones más similares a [currentTrack] dentro de [candidateTracks].
-     * Retorna hasta [limit] canciones ordenadas por mayor similitud coseno.
+     * Aplica:
+     * 1. Balance de similitud semántica con penalización anti-bucle para canciones reproducidas recientemente.
+     * 2. Límite suave por artista (máximo [maxPerArtist] canciones del mismo artista) para evitar monopolio.
+     * 3. Inyección de puentes semánticos (zona 62%-82%) para permitir exploración fluida fuera de clusters cerrados.
+     * Retorna hasta [limit] canciones ordenadas por mayor afinidad.
      */
     suspend fun findSimilarTracks(
         context: Context,
         currentTrack: Track,
         candidateTracks: List<Track>,
-        limit: Int = 15
+        limit: Int = 15,
+        recentUris: List<String> = emptyList(),
+        maxPerArtist: Int = 3
     ): List<SimilarTrack> = withContext(Dispatchers.Default) {
         ensureCacheLoaded(context)
 
@@ -696,7 +702,40 @@ object VectorSearchManager {
 
         if (currentVector == null) return@withContext emptyList()
 
-        val results = ArrayList<SimilarTrack>(candidateTracks.size)
+        // 1. Manejo de recencia anti-bucle:
+        // Si la biblioteca tiene suficientes canciones (> 15), excluimos directamente
+        // las últimas 3 a 4 canciones escuchadas para evitar que reboten o contaminen
+        // los puentes semánticos. Para canciones más antiguas, usamos decaimiento exponencial.
+        val recentReversed = recentUris.asReversed().filter { it != currentTrack.uri }
+        val numToExclude = when {
+            candidateTracks.size > 25 -> minOf(4, recentReversed.size)
+            candidateTracks.size > 15 -> minOf(2, recentReversed.size)
+            else -> 0 // Biblioteca muy pequeña, no excluir de entrada
+        }
+        val excludedRecentUris = if (numToExclude > 0) {
+            recentReversed.take(numToExclude).toSet()
+        } else {
+            emptySet()
+        }
+
+        // Para canciones escuchadas más atrás (de numToExclude en adelante),
+        // aplicamos decaimiento exponencial suave para que no compitan contra canciones no escuchadas
+        val recencyPenalty = HashMap<String, Float>()
+        for (i in numToExclude until recentReversed.size) {
+            val stepsAgo = i - numToExclude
+            val penalty = (0.06f * kotlin.math.exp(-0.4f * stepsAgo)).toFloat().coerceAtLeast(0.01f)
+            recencyPenalty[recentReversed[i]] = penalty
+        }
+
+        class CandidateScore(
+            val track: Track,
+            val rawSim: Float,
+            val adjustedScore: Float,
+            val percentage: Int
+        )
+
+        val scoredCandidates = ArrayList<CandidateScore>(candidateTracks.size)
+        val reserveExcludedCandidates = ArrayList<CandidateScore>()
 
         for (candidate in candidateTracks) {
             // No comparar la canción consigo misma
@@ -705,15 +744,109 @@ object VectorSearchManager {
             val candidateVector = getVectorForTrack(candidate) ?: continue
 
             val sim = cosineSimilarity(currentVector, candidateVector)
-            // Porcentaje de afinidad visual (0 a 100%)
             val percentage = (sim.coerceIn(0f, 1f) * 100f).roundToInt()
 
-            results.add(SimilarTrack(track = candidate, score = sim, percentage = percentage))
+            // Si es una de las canciones inmediatamente anteriores, va a la reserva de emergencia
+            if (candidate.uri in excludedRecentUris) {
+                reserveExcludedCandidates.add(CandidateScore(candidate, sim, sim, percentage))
+                continue
+            }
+
+            val penalty = recencyPenalty[candidate.uri] ?: 0f
+            val adjusted = (sim - penalty).coerceAtLeast(0f)
+
+            scoredCandidates.add(CandidateScore(candidate, sim, adjusted, percentage))
         }
 
-        // Ordenar por puntuación descendente y tomar las mejores 'limit'
-        results.sortByDescending { it.score }
-        results.take(limit)
+        if (scoredCandidates.isEmpty() && reserveExcludedCandidates.isEmpty()) return@withContext emptyList()
+
+        // Ordenar candidatos por puntuación ajustada (relevancia - penalización reciente)
+        scoredCandidates.sortByDescending { it.adjustedScore }
+
+        // 2. Selección con Artist Capping y Puentes Semánticos
+        val selectedTracks = ArrayList<SimilarTrack>(limit)
+        val selectedUris = HashSet<String>()
+        val artistCounts = HashMap<String, Int>()
+
+        val targetBridges = if (limit >= 8) 3 else 1
+        val targetPrimary = limit - targetBridges
+
+        // Paso A: Llenar el grupo primario de máxima afinidad respetando el límite por artista
+        for (item in scoredCandidates) {
+            if (selectedTracks.size >= targetPrimary) break
+            val artistKey = item.track.artist.trim().lowercase()
+            val count = artistCounts[artistKey] ?: 0
+            if (count < maxPerArtist) {
+                selectedTracks.add(SimilarTrack(track = item.track, score = item.rawSim, percentage = item.percentage))
+                selectedUris.add(item.track.uri)
+                artistCounts[artistKey] = count + 1
+            }
+        }
+
+        // Paso B: Inyectar puentes semánticos (canciones con afinidad entre 62% y 82% de otros artistas)
+        // para dar salida natural a clusters o géneros cerrados.
+        // Las canciones de 'excludedRecentUris' nunca entran aquí porque no están en scoredCandidates.
+        val currentArtistKey = currentTrack.artist.trim().lowercase()
+        val bridgeCandidates = scoredCandidates.filter {
+            it.track.uri !in selectedUris &&
+            it.rawSim in 0.62f..0.82f &&
+            it.track.artist.trim().lowercase() != currentArtistKey
+        }
+
+        for (bridge in bridgeCandidates) {
+            if (selectedTracks.size >= limit) break
+            val artistKey = bridge.track.artist.trim().lowercase()
+            val count = artistCounts[artistKey] ?: 0
+            if (count < maxPerArtist) {
+                selectedTracks.add(SimilarTrack(track = bridge.track, score = bridge.rawSim, percentage = bridge.percentage))
+                selectedUris.add(bridge.track.uri)
+                artistCounts[artistKey] = count + 1
+            }
+        }
+
+        // Paso C: Rellenar puestos restantes si la biblioteca o el cluster son pequeños
+        if (selectedTracks.size < limit) {
+            for (item in scoredCandidates) {
+                if (selectedTracks.size >= limit) break
+                if (item.track.uri !in selectedUris) {
+                    val artistKey = item.track.artist.trim().lowercase()
+                    val count = artistCounts[artistKey] ?: 0
+                    if (count < maxPerArtist) {
+                        selectedTracks.add(SimilarTrack(track = item.track, score = item.rawSim, percentage = item.percentage))
+                        selectedUris.add(item.track.uri)
+                        artistCounts[artistKey] = count + 1
+                    }
+                }
+            }
+        }
+
+        // Paso D: Relajar filtro de artista si aún quedan vacantes
+        if (selectedTracks.size < limit) {
+            for (item in scoredCandidates) {
+                if (selectedTracks.size >= limit) break
+                if (item.track.uri !in selectedUris) {
+                    selectedTracks.add(SimilarTrack(track = item.track, score = item.rawSim, percentage = item.percentage))
+                    selectedUris.add(item.track.uri)
+                }
+            }
+        }
+
+        // Paso E: Si la biblioteca es muy pequeña (< 15 canciones) y aún faltan puestos,
+        // utilizar la reserva de canciones recientes para que la lista nunca quede vacía
+        if (selectedTracks.size < limit && reserveExcludedCandidates.isNotEmpty()) {
+            reserveExcludedCandidates.sortByDescending { it.rawSim }
+            for (item in reserveExcludedCandidates) {
+                if (selectedTracks.size >= limit) break
+                if (item.track.uri !in selectedUris) {
+                    selectedTracks.add(SimilarTrack(track = item.track, score = item.rawSim, percentage = item.percentage))
+                    selectedUris.add(item.track.uri)
+                }
+            }
+        }
+
+        // Ordenar visualmente por afinidad descendente para una presentación limpia
+        selectedTracks.sortByDescending { it.percentage }
+        selectedTracks
     }
 
     /**

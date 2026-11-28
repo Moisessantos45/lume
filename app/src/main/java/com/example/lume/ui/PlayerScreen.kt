@@ -624,7 +624,8 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 context = context,
                 currentTrack = track,
                 candidateTracks = viewModel.playlist,
-                limit = 15
+                limit = 15,
+                recentUris = viewModel.getRecentSessionUris()
             )
         } else {
             similarTracks = emptyList()
@@ -642,7 +643,8 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     context = context,
                     currentTrack = track,
                     candidateTracks = viewModel.playlist,
-                    limit = 15
+                    limit = 15,
+                    recentUris = viewModel.getRecentSessionUris()
                 )
             }
             isLoadingSimilar = false

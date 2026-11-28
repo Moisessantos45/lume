@@ -132,7 +132,10 @@ class PlayerViewModel : ViewModel() {
     var loadingProgress by mutableIntStateOf(0)
     var isSyncing by mutableStateOf(false)
     private val playedUris = mutableSetOf<String>()
+    private val sessionHistoryUris = mutableListOf<String>()
     private var appContext: Context? = null
+
+    fun getRecentSessionUris(): List<String> = synchronized(sessionHistoryUris) { sessionHistoryUris.toList() }
     private var lastCountedTrackUri: String? = null
     private var lastCountedPosition: Long = -1L
     private var repository: MusicRepository? = null
@@ -553,6 +556,11 @@ class PlayerViewModel : ViewModel() {
                     .apply()
             }
             playedUris.add(track.uri)
+            synchronized(sessionHistoryUris) {
+                sessionHistoryUris.remove(track.uri)
+                sessionHistoryUris.add(track.uri)
+                if (sessionHistoryUris.size > 25) sessionHistoryUris.removeAt(0)
+            }
         }
     }
 
@@ -785,6 +793,7 @@ class PlayerViewModel : ViewModel() {
         duration = 0L
         recentTracks.clear()
         playedUris.clear()
+        synchronized(sessionHistoryUris) { sessionHistoryUris.clear() }
         exoPlayer?.stop()
         val prefs = context.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
         prefs.edit().clear().apply()
