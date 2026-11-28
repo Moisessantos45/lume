@@ -521,8 +521,21 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                         .padding(14.dp)
                                 ) {
                                     Column(modifier = Modifier.align(Alignment.TopStart)) {
-                                        Text("💎", fontSize = 22.sp)
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFF6C5CE7).copy(alpha = 0.25f),
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_smart_diamond),
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFA29BFE),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Text(
                                             text = "Joyas Olvidadas",
                                             fontWeight = FontWeight.Bold,
@@ -571,8 +584,21 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                         .padding(14.dp)
                                 ) {
                                     Column(modifier = Modifier.align(Alignment.TopStart)) {
-                                        Text("🔥", fontSize = 22.sp)
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFFFF7675).copy(alpha = 0.25f),
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_smart_fire),
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFFF7675),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Text(
                                             text = "Más Escuchadas",
                                             fontWeight = FontWeight.Bold,
@@ -621,8 +647,21 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                         .padding(14.dp)
                                 ) {
                                     Column(modifier = Modifier.align(Alignment.TopStart)) {
-                                        Text("⏳", fontSize = 22.sp)
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFFFDCB6E).copy(alpha = 0.25f),
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_smart_hourglass),
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFFDCB6E),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Text(
                                             text = "Por Épocas",
                                             fontWeight = FontWeight.Bold,
@@ -671,8 +710,21 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                                         .padding(14.dp)
                                 ) {
                                     Column(modifier = Modifier.align(Alignment.TopStart)) {
-                                        Text("🆕", fontSize = 22.sp)
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFF00CEC9).copy(alpha = 0.25f),
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(id = R.drawable.ic_smart_new),
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF00CEC9),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Text(
                                             text = "Recién Añadidas",
                                             fontWeight = FontWeight.Bold,
