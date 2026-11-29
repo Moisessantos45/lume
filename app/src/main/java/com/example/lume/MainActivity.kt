@@ -152,6 +152,7 @@ class PlayerViewModel : ViewModel() {
     private val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val debouncer = Debouncer()
     private var isFetchingRadioTrack = false
+    private var isPlayNextOnFetchComplete = false
     private var radioFetchJob: kotlinx.coroutines.Job? = null
 
     val customPlaylists = mutableStateListOf<Playlist>()
@@ -567,6 +568,9 @@ class PlayerViewModel : ViewModel() {
     fun playTrack(index: Int, isCrossfade: Boolean = false) {
         if (!debouncer.tryAcquire("playTrack")) return
         if (index in playbackQueue.indices) {
+            radioFetchJob?.cancel()
+            isFetchingRadioTrack = false
+            isPlayNextOnFetchComplete = false
             currentTrackIndex = index
             var track = playbackQueue[index]
             appContext?.let { ctx ->
@@ -649,6 +653,9 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun playTrack(track: Track, newQueue: List<Track>, isCrossfade: Boolean = false) {
+        radioFetchJob?.cancel()
+        isFetchingRadioTrack = false
+        isPlayNextOnFetchComplete = false
         if (isInfiniteRadioEnabled) {
             playbackQueue.clear()
             playbackQueue.add(track)
@@ -702,25 +709,43 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
-    private fun preFetchRadioTrack(current: Track) {
+    private fun preFetchRadioTrack(current: Track, autoPlayWhenDone: Boolean = false) {
         if (!isInfiniteRadioEnabled) return
         if (currentTrackIndex < playbackQueue.size - 1) return
-        if (isFetchingRadioTrack) return
+        if (isFetchingRadioTrack) {
+            if (autoPlayWhenDone) {
+                isPlayNextOnFetchComplete = true
+            }
+            return
+        }
         isFetchingRadioTrack = true
+        isPlayNextOnFetchComplete = autoPlayWhenDone
         radioFetchJob?.cancel()
         radioFetchJob = scope.launch {
             try {
                 val nextTrack = fetchNextRadioTrack(current)
                 withContext(Dispatchers.Main) {
+                    val activeTrack = playbackQueue.getOrNull(currentTrackIndex)
+                    if (activeTrack?.uri != current.uri) {
+                        return@withContext
+                    }
                     if (isInfiniteRadioEnabled && nextTrack != null && !playbackQueue.any { it.uri == nextTrack.uri }) {
                         playbackQueue.add(nextTrack)
-                        if (crossfadeSeconds == 0) {
+                        if (isPlayNextOnFetchComplete) {
+                            isPlayNextOnFetchComplete = false
+                            playTrack(playbackQueue.size - 1)
+                        } else if (crossfadeSeconds == 0) {
                             prepareNextGaplessTrack()
                         }
+                    } else if (isPlayNextOnFetchComplete) {
+                        isPlayNextOnFetchComplete = false
+                        val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
+                        playTrack(nextIndex)
                     }
                 }
             } finally {
                 isFetchingRadioTrack = false
+                isPlayNextOnFetchComplete = false
             }
         }
     }
@@ -729,7 +754,6 @@ class PlayerViewModel : ViewModel() {
         val cooldown = if (isAutoEnd) 250L else 800L
         if (!isAutoEnd) {
             if (!debouncer.tryAcquire("track_nav", cooldown)) return
-            if (isFetchingRadioTrack) return
         } else {
             if (!debouncer.tryAcquire("auto_track_nav", cooldown)) return
         }
@@ -747,26 +771,7 @@ class PlayerViewModel : ViewModel() {
             } else {
                 val curr = playbackQueue.getOrNull(currentTrackIndex)
                 if (curr != null) {
-                    if (!isFetchingRadioTrack) {
-                        isFetchingRadioTrack = true
-                        radioFetchJob?.cancel()
-                        radioFetchJob = scope.launch {
-                            try {
-                                val nextTrack = fetchNextRadioTrack(curr)
-                                withContext(Dispatchers.Main) {
-                                    if (nextTrack != null) {
-                                        playbackQueue.add(nextTrack)
-                                        playTrack(playbackQueue.size - 1, crossfadeFlag)
-                                    } else {
-                                        val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
-                                        playTrack(nextIndex, crossfadeFlag)
-                                    }
-                                }
-                            } finally {
-                                isFetchingRadioTrack = false
-                            }
-                        }
-                    }
+                    preFetchRadioTrack(curr, autoPlayWhenDone = true)
                 }
             }
             return
@@ -924,13 +929,14 @@ class PlayerViewModel : ViewModel() {
     fun previous() {
         if (!debouncer.tryAcquire("track_nav", 800L)) return
         if (playbackQueue.isEmpty()) return
-        radioFetchJob?.cancel()
-        isFetchingRadioTrack = false
         val pos = exoPlayer?.currentPosition ?: currentPosition
         if (pos > 3000L) {
             seekTo(0L)
             return
         }
+        radioFetchJob?.cancel()
+        isFetchingRadioTrack = false
+        isPlayNextOnFetchComplete = false
         val prevIndex = if (currentTrackIndex - 1 < 0) playbackQueue.size - 1 else currentTrackIndex - 1
         playTrack(prevIndex)
     }
