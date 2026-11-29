@@ -76,10 +76,10 @@
 - **Top 10 de Canciones y Artistas:** Filtros por período: *Semanal*, *Mensual* y *Historial Completo*.
 - **Exportación e Importación:** Exporta tu biblioteca completa y estadísticas a JSON o importa archivos de letras sincronizadas con opciones de fusión o reemplazo.
 
-### 🎙️ Procesador de Audio y Huellas Acústicas (`AudioProcessorScreen`)
-- **Algoritmo FFT Propietario (`AudioFingerprinter`):** Remuestreo a 11,025 Hz, paso de banda y extracción de constelaciones espectrales para generar huellas resistentes al ruido.
-- **Exportación de Huellas de Biblioteca:** Generación de archivos JSON con huellas acústicas (`hash` y `offset_ms`) listas para indexar en bases de datos o backends (Go/PostgreSQL).
-- **Grabación y Reconocimiento con Micrófono:** Captura audio ambiental durante 10 segundos, calcula sus frecuencias y permite exportar la consulta para reconocimiento de canciones.
+### ℹ️ Acerca de y Actualizaciones OTA Integradas (`AboutScreen`)
+- **Información del Proyecto y Desarrollador:** Enlaces al repositorio oficial de GitHub ([github.com/Moisessantos45/lume](https://github.com/Moisessantos45/lume)), perfil del creador Moisés Santos y términos de la licencia MIT.
+- **Comprobador de Actualizaciones:** Verificación de versiones contra la API de distribución (`https://apps.mmabitec.uk/api/v3`), descarga de APKs con progreso en tiempo real y desencadenamiento automático del instalador del sistema mediante `FileProvider`.
+- **Limpieza Automática:** Los instaladores APK temporales se purgan automáticamente para evitar acumulación de archivos innecesarios.
 
 ---
 

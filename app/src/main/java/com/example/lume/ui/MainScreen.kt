@@ -82,7 +82,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
         when { h < 12 -> "Lume"; h < 18 -> "Lume"; else -> "Lume" }
     }
 
-    val chips = listOf("All Songs", "Last", "Favorites", "Playlists", "Recommendations", "Stats", "Audio")
+    val chips = listOf("All Songs", "Last", "Favorites", "Playlists", "Recommendations", "Stats", "About")
     var selectedChip by remember { mutableStateOf("All Songs") }
     var playlistSubCategory by remember { mutableStateOf("Playlists") }
     var selectedArtist by remember { mutableStateOf<String?>(null) }
@@ -913,8 +913,8 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 state.chip == "Stats" -> {
                     StatsScreen(viewModel = viewModel)
                 }
-                state.chip == "Audio" -> {
-                    AudioProcessorScreen(viewModel = viewModel)
+                state.chip == "About" -> {
+                    AboutScreen(onBack = { selectedChip = "All Songs" })
                 }
                 else -> {
                     TrackListWithFastScroll(

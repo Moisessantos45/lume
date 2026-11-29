@@ -1,0 +1,180 @@
+package com.example.lume.util
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class AppUpdateInfo(
+    val fileId: String,
+    val fileName: String,
+    val remoteVersion: String
+)
+
+object UpdateManager {
+    private const val API_BASE_URL = "https://apps.mmabitec.uk/api/v3"
+
+    fun cleanupPendingApks(context: Context) {
+        try {
+            val dir = context.getExternalFilesDir(null) ?: context.cacheDir
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                    file.delete()
+                }
+            }
+            context.cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                    file.delete()
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    suspend fun checkUpdate(context: Context): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
+        try {
+            val endpoint = "$API_BASE_URL/version/lume?platforms=android"
+            val url = URL(endpoint)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 12000
+            conn.readTimeout = 12000
+            conn.setRequestProperty("Accept", "application/json")
+
+            val responseCode = conn.responseCode
+            val responseText = if (responseCode in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+            }
+            conn.disconnect()
+
+            if (responseCode != 200) {
+                return@withContext Result.failure(Exception("HTTP $responseCode: $responseText"))
+            }
+
+            val json = JSONObject(responseText)
+            if (!json.has("data") || json.isNull("data")) {
+                return@withContext Result.success(null)
+            }
+
+            val data = json.getJSONObject("data")
+            val id = data.optString("id", "")
+            val name = data.optString("name", "")
+            val lastVersion = data.optString("lastVersion", "")
+            val remoteVersion = if (lastVersion.isNotBlank()) lastVersion else extractVersionFromName(name)
+
+            val currentVersion = getAppVersionName(context)
+            if (remoteVersion.isNotBlank() && compareVersions(remoteVersion, currentVersion) > 0) {
+                Result.success(AppUpdateInfo(fileId = id, fileName = name, remoteVersion = remoteVersion))
+            } else {
+                Result.success(null)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadApk(
+        context: Context,
+        fileId: String,
+        fileName: String,
+        onProgress: (Float) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        try {
+            val downloadUrl = "$API_BASE_URL/download/$fileId"
+            val url = URL(downloadUrl)
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 20000
+            conn.readTimeout = 30000
+
+            if (conn.responseCode != 200) {
+                conn.disconnect()
+                return@withContext Result.failure(Exception("Error al descargar archivo: HTTP ${conn.responseCode}"))
+            }
+
+            val totalBytes = conn.contentLength.toLong()
+            val dir = context.getExternalFilesDir(null) ?: context.cacheDir
+            val cleanName = if (fileName.isNotBlank()) fileName else "lume-update.apk"
+            val targetFile = File(dir, cleanName)
+
+            conn.inputStream.use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    val buffer = ByteArray(8 * 1024)
+                    var read: Int
+                    var receivedBytes = 0L
+                    while (input.read(buffer).also { read = it } != -1) {
+                        output.write(buffer, 0, read)
+                        receivedBytes += read
+                        if (totalBytes > 0) {
+                            val progress = (receivedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
+                            onProgress(progress)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            conn.disconnect()
+            Result.success(targetFile)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun installApk(context: Context, apkFile: File) {
+        try {
+            val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            } else {
+                Uri.fromFile(apkFile)
+            }
+
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun getAppVersionName(context: Context): String {
+        return try {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            pInfo.versionName ?: "1.0.0"
+        } catch (_: Exception) {
+            "1.0.0"
+        }
+    }
+
+    fun compareVersions(v1: String, v2: String): Int {
+        val clean1 = v1.trim().removePrefix("v").removePrefix("V")
+        val clean2 = v2.trim().removePrefix("v").removePrefix("V")
+        val parts1 = clean1.split(".").mapNotNull { it.toIntOrNull() }
+        val parts2 = clean2.split(".").mapNotNull { it.toIntOrNull() }
+
+        val maxLen = maxOf(parts1.size, parts2.size)
+        for (i in 0 until maxLen) {
+            val num1 = parts1.getOrElse(i) { 0 }
+            val num2 = parts2.getOrElse(i) { 0 }
+            if (num1 != num2) {
+                return num1.compareTo(num2)
+            }
+        }
+        return 0
+    }
+
+    private fun extractVersionFromName(name: String): String {
+        val regex = Regex("""\d+(\.\d+)+""")
+        return regex.find(name)?.value ?: ""
+    }
+}
