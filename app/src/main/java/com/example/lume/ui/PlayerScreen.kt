@@ -1651,10 +1651,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     viewModel.playTrack(selectedTrack, queue)
                     showSimilarSongs = false
                 },
-                onStartRadio = {
-                    viewModel.startSongRadio(track)
-                    showSimilarSongs = false
-                },
                 onNavigateToRecommendations = {
                     showSimilarSongs = false
                     viewModel.selectedMainTab = "Recommendations"
@@ -1724,7 +1720,6 @@ private fun SimilarTracksSheet(
     textPrimary: Color,
     textSub: Color,
     onTrackSelect: (Track) -> Unit,
-    onStartRadio: () -> Unit = {},
     onNavigateToRecommendations: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -1824,44 +1819,6 @@ private fun SimilarTracksSheet(
                     }
 
                     Spacer(Modifier.height(10.dp))
-
-                    if (!isLoading && hasVector && similarTracks.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.White.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onStartRadio() }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_radio),
-                                    contentDescription = null,
-                                    tint = safeAccent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Iniciar Radio de esta canción",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = "Reproducción continua de canciones afines sin pausas",
-                                        fontSize = 11.sp,
-                                        color = Color.White.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
 
                     when {
                         isLoading -> {
