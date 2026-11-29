@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.lume.Track
+import com.example.lume.util.CoverCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -33,18 +34,7 @@ fun TrackCover(
     var bitmap by remember(track.uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     LaunchedEffect(track.uri) {
-        withContext(Dispatchers.IO) {
-            try {
-                val retriever = MediaMetadataRetriever()
-                retriever.setDataSource(context, Uri.parse(track.uri))
-                val artBytes = retriever.embeddedPicture
-                if (artBytes != null) {
-                    bitmap = android.graphics.BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size)
-                }
-                retriever.release()
-            } catch (e: Exception) {
-            }
-        }
+        bitmap = CoverCache.loadCover(context, track.uri, targetWidth = 240, targetHeight = 240)
     }
 
     if (bitmap != null) {

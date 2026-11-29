@@ -706,23 +706,11 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     var themeColors by remember(track.uri) { mutableStateOf<ExtractedThemeColors?>(null) }
 
     LaunchedEffect(track.uri) {
-        withContext(Dispatchers.IO) {
-            try {
-                val retriever = android.media.MediaMetadataRetriever()
-                retriever.setDataSource(context, Uri.parse(track.uri))
-                val artBytes = retriever.embeddedPicture
-                if (artBytes != null) {
-                    val bmp = android.graphics.BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size)
-                    if (bmp != null) {
-                        val colors = extractThemeColors(bmp)
-                        withContext(Dispatchers.Main) {
-                            themeColors = colors
-                        }
-                    }
-                }
-                retriever.release()
-            } catch (_: Exception) {
-            }
+        val bmp = com.example.lume.util.CoverCache.loadCover(context, track.uri, targetWidth = 120, targetHeight = 120)
+        if (bmp != null) {
+            themeColors = extractThemeColors(bmp)
+        } else {
+            themeColors = null
         }
     }
 
