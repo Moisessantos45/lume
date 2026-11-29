@@ -34,9 +34,7 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 
 @Composable
-fun AboutScreen(
-    onBack: () -> Unit
-) {
+fun AboutScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -95,37 +93,9 @@ fun AboutScreen(
         }
     }
 
-    Scaffold(
-        containerColor = bg,
-        topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Atrás",
-                        tint = textPrimary
-                    )
-                }
-                Text(
-                    text = "Acerca de Lume",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textPrimary,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
-        }
-    ) { paddingValues ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
         ) {
             val horizontalPadding = if (maxWidth > 800.dp) (maxWidth - 800.dp) / 2 else 20.dp
 
@@ -361,7 +331,6 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.height(36.dp))
             }
         }
-    }
 }
 
 @Composable

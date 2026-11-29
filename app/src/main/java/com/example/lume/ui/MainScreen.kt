@@ -914,7 +914,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     StatsScreen(viewModel = viewModel)
                 }
                 state.chip == "About" -> {
-                    AboutScreen(onBack = { selectedChip = "All Songs" })
+                    AboutScreen()
                 }
                 else -> {
                     TrackListWithFastScroll(
