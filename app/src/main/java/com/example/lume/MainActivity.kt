@@ -1472,12 +1472,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationNavigation(intent)
+    }
+
+    private fun handleNotificationNavigation(intent: Intent?) {
+        val targetTab = intent?.getStringExtra("navigate_to_tab")
+        if (!targetTab.isNullOrBlank()) {
+            playerViewModel.selectedMainTab = targetTab
+            intent.removeExtra("navigate_to_tab")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNotificationNavigation(intent)
         lifecycleScope.launch(Dispatchers.IO) {
             com.example.lume.util.UpdateManager.cleanupPendingApks(applicationContext)
+            try {
+                val updateResult = com.example.lume.util.UpdateManager.checkUpdate(applicationContext)
+                updateResult.onSuccess { updateInfo ->
+                    if (updateInfo != null) {
+                        com.example.lume.util.UpdateManager.showUpdateNotification(applicationContext, updateInfo.remoteVersion)
+                    }
+                }
+            } catch (_: Exception) {}
         }
         setContent {
             val permissionLauncher = rememberLauncherForActivityResult(

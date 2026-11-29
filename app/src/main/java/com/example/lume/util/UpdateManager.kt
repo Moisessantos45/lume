@@ -156,6 +156,49 @@ object UpdateManager {
         }
     }
 
+    fun showUpdateNotification(context: Context, newVersion: String) {
+        val channelId = "lume_updates_channel"
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = android.app.NotificationChannel(
+                channelId,
+                "Actualizaciones de la aplicación",
+                android.app.NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Notificaciones de nuevas versiones de Lume"
+            }
+            notificationManager.createNotificationChannel(channel)
+        }
+
+        val launchIntent = Intent(context, com.example.lume.MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("navigate_to_tab", "About")
+        }
+
+        val pendingIntent = android.app.PendingIntent.getActivity(
+            context,
+            2001,
+            launchIntent,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            } else {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            }
+        )
+
+        val notification = androidx.core.app.NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(com.example.lume.R.drawable.ic_play)
+            .setContentTitle("Nueva versión de Lume ($newVersion)")
+            .setContentText("Toca aquí para ver detalles y descargar la actualización.")
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        notificationManager.notify(1001, notification)
+    }
+
     fun compareVersions(v1: String, v2: String): Int {
         val clean1 = v1.trim().removePrefix("v").removePrefix("V")
         val clean2 = v2.trim().removePrefix("v").removePrefix("V")
