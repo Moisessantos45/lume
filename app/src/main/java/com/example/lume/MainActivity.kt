@@ -131,6 +131,7 @@ class PlayerViewModel : ViewModel() {
     var duration by mutableLongStateOf(0L)
     var isShuffleEnabled by mutableStateOf(false)
     var isInfiniteRadioEnabled by mutableStateOf(false)
+    var isRadioCalculatingNext by mutableStateOf(false)
     var selectedMainTab by mutableStateOf<String?>(null)
     var sleepTimerMinutes by mutableStateOf<Int?>(null)
     var sleepTimerRemainingSeconds by mutableStateOf<Long?>(null)
@@ -571,6 +572,7 @@ class PlayerViewModel : ViewModel() {
             radioFetchJob?.cancel()
             isFetchingRadioTrack = false
             isPlayNextOnFetchComplete = false
+            isRadioCalculatingNext = false
             currentTrackIndex = index
             var track = playbackQueue[index]
             appContext?.let { ctx ->
@@ -656,6 +658,8 @@ class PlayerViewModel : ViewModel() {
         radioFetchJob?.cancel()
         isFetchingRadioTrack = false
         isPlayNextOnFetchComplete = false
+        isRadioCalculatingNext = false
+        isRadioCalculatingNext = false
         if (isInfiniteRadioEnabled) {
             playbackQueue.clear()
             playbackQueue.add(track)
@@ -715,11 +719,15 @@ class PlayerViewModel : ViewModel() {
         if (isFetchingRadioTrack) {
             if (autoPlayWhenDone) {
                 isPlayNextOnFetchComplete = true
+                isRadioCalculatingNext = true
             }
             return
         }
         isFetchingRadioTrack = true
         isPlayNextOnFetchComplete = autoPlayWhenDone
+        if (autoPlayWhenDone) {
+            isRadioCalculatingNext = true
+        }
         radioFetchJob?.cancel()
         radioFetchJob = scope.launch {
             try {
@@ -733,19 +741,24 @@ class PlayerViewModel : ViewModel() {
                         playbackQueue.add(nextTrack)
                         if (isPlayNextOnFetchComplete) {
                             isPlayNextOnFetchComplete = false
+                            isRadioCalculatingNext = false
                             playTrack(playbackQueue.size - 1)
                         } else if (crossfadeSeconds == 0) {
                             prepareNextGaplessTrack()
                         }
                     } else if (isPlayNextOnFetchComplete) {
                         isPlayNextOnFetchComplete = false
+                        isRadioCalculatingNext = false
                         val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
                         playTrack(nextIndex)
                     }
                 }
             } finally {
-                isFetchingRadioTrack = false
-                isPlayNextOnFetchComplete = false
+                withContext(Dispatchers.Main) {
+                    isFetchingRadioTrack = false
+                    isPlayNextOnFetchComplete = false
+                    isRadioCalculatingNext = false
+                }
             }
         }
     }
@@ -937,6 +950,7 @@ class PlayerViewModel : ViewModel() {
         radioFetchJob?.cancel()
         isFetchingRadioTrack = false
         isPlayNextOnFetchComplete = false
+        isRadioCalculatingNext = false
         val prevIndex = if (currentTrackIndex - 1 < 0) playbackQueue.size - 1 else currentTrackIndex - 1
         playTrack(prevIndex)
     }

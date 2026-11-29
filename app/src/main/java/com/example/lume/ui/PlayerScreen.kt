@@ -11,8 +11,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -1128,6 +1130,36 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             )
                         }
                     }
+                    AnimatedVisibility(
+                        visible = viewModel.isRadioCalculatingNext,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, visibleAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = visibleAccent
+                                )
+                                Text(
+                                    text = "Buscando canción similar...",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1190,12 +1222,20 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             onClick = { viewModel.next() },
                             modifier = Modifier.size(42.dp)
                         ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_skip_next),
-                                contentDescription = null,
-                                tint = TextPrimary,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            if (viewModel.isRadioCalculatingNext) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    color = visibleAccent
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_skip_next),
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { viewModel.toggleRepeatMode() }
@@ -1537,7 +1577,38 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                AnimatedVisibility(
+                    visible = viewModel.isRadioCalculatingNext,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Black.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, visibleAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.8.dp,
+                                color = visibleAccent
+                            )
+                            Text(
+                                text = "Buscando siguiente canción similar...",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1600,12 +1671,20 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         onClick = { viewModel.next() },
                         modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_skip_next),
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        if (viewModel.isRadioCalculatingNext) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 2.dp,
+                                color = visibleAccent
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_skip_next),
+                                contentDescription = null,
+                                tint = TextPrimary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { viewModel.toggleRepeatMode() }

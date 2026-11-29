@@ -1026,11 +1026,19 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         }
                     }
                     IconButton(onClick = { viewModel.next() }) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_skip_next),
-                            contentDescription = null,
-                            tint = TextPrimary
-                        )
+                        if (viewModel.isRadioCalculatingNext) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = Accent
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_skip_next),
+                                contentDescription = null,
+                                tint = TextPrimary
+                            )
+                        }
                     }
                 }
             }
