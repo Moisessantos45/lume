@@ -272,7 +272,7 @@ class PlayerViewModel : ViewModel() {
                 }
                 val currentPos = exoPlayer?.currentPosition ?: 0L
                 val dur = exoPlayer?.duration ?: 0L
-                if (dur > 0L && currentPos < (dur - 2500L).coerceAtLeast(0L)) {
+                if (dur <= 0L || currentPos < (dur - 2500L).coerceAtLeast(0L)) {
                     return
                 }
                 this@PlayerViewModel.next(isAutoEnd = true)
@@ -642,15 +642,24 @@ class PlayerViewModel : ViewModel() {
                 sessionHistoryUris.add(track.uri)
                 if (sessionHistoryUris.size > 25) sessionHistoryUris.removeAt(0)
             }
+            if (isInfiniteRadioEnabled && repeatMode != RepeatMode.ONE) {
+                preFetchRadioTrack(track)
+            }
         }
     }
 
     fun playTrack(track: Track, newQueue: List<Track>, isCrossfade: Boolean = false) {
-        playbackQueue.clear()
-        playbackQueue.addAll(newQueue)
-        val index = playbackQueue.indexOfFirst { it.uri == track.uri }
-        if (index != -1) {
-            playTrack(index, isCrossfade)
+        if (isInfiniteRadioEnabled) {
+            playbackQueue.clear()
+            playbackQueue.add(track)
+            playTrack(0, isCrossfade)
+        } else {
+            playbackQueue.clear()
+            playbackQueue.addAll(newQueue)
+            val index = playbackQueue.indexOfFirst { it.uri == track.uri }
+            if (index != -1) {
+                playTrack(index, isCrossfade)
+            }
         }
     }
 
@@ -693,90 +702,88 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
+    private fun preFetchRadioTrack(current: Track) {
+        if (!isInfiniteRadioEnabled) return
+        if (currentTrackIndex < playbackQueue.size - 1) return
+        if (isFetchingRadioTrack) return
+        isFetchingRadioTrack = true
+        radioFetchJob?.cancel()
+        radioFetchJob = scope.launch {
+            try {
+                val nextTrack = fetchNextRadioTrack(current)
+                withContext(Dispatchers.Main) {
+                    if (isInfiniteRadioEnabled && nextTrack != null && !playbackQueue.any { it.uri == nextTrack.uri }) {
+                        playbackQueue.add(nextTrack)
+                        if (crossfadeSeconds == 0) {
+                            prepareNextGaplessTrack()
+                        }
+                    }
+                }
+            } finally {
+                isFetchingRadioTrack = false
+            }
+        }
+    }
+
     fun next(isAutoEnd: Boolean = false) {
-        val cooldown = if (isAutoEnd) 200L else 500L
-        if (!debouncer.tryAcquire("next", cooldown)) return
+        val cooldown = if (isAutoEnd) 250L else 800L
+        if (!isAutoEnd) {
+            if (!debouncer.tryAcquire("track_nav", cooldown)) return
+            if (isFetchingRadioTrack) return
+        } else {
+            if (!debouncer.tryAcquire("auto_track_nav", cooldown)) return
+        }
         if (playbackQueue.isEmpty()) return
         val crossfadeFlag = isCrossfading || (!isAutoEnd && crossfadeSeconds > 0 && isPlaying)
 
-        if (!isAutoEnd) {
-            radioFetchJob?.cancel()
-            isFetchingRadioTrack = false
+        if (isAutoEnd && repeatMode == RepeatMode.ONE) {
+            playTrack(currentTrackIndex, crossfadeFlag)
+            return
         }
 
-        if (isAutoEnd) {
-            if (repeatMode == RepeatMode.ONE) {
-                playTrack(currentTrackIndex, crossfadeFlag)
-                return
-            }
-            if (repeatMode == RepeatMode.OFF) {
-                val isQueueFinished = if (isShuffleEnabled) {
-                    playedUris.size >= playbackQueue.size
-                } else {
-                    currentTrackIndex >= playbackQueue.size - 1
-                }
-
-                if (isQueueFinished) {
-                    if (isInfiniteRadioEnabled) {
-                        val curr = playbackQueue.getOrNull(currentTrackIndex)
-                        if (curr != null) {
-                            if (!isFetchingRadioTrack) {
-                                isFetchingRadioTrack = true
-                                radioFetchJob?.cancel()
-                                radioFetchJob = scope.launch {
-                                    try {
-                                        val nextTrack = fetchNextRadioTrack(curr)
-                                        withContext(Dispatchers.Main) {
-                                            if (nextTrack != null) {
-                                                playbackQueue.add(nextTrack)
-                                                playTrack(playbackQueue.size - 1, crossfadeFlag)
-                                            } else {
-                                                isPlaying = false
-                                                currentPosition = 0L
-                                                exoPlayer?.seekTo(0L)
-                                                exoPlayer?.pause()
-                                            }
-                                        }
-                                    } finally {
-                                        isFetchingRadioTrack = false
+        if (isInfiniteRadioEnabled && repeatMode != RepeatMode.ONE) {
+            if (currentTrackIndex < playbackQueue.size - 1) {
+                playTrack(currentTrackIndex + 1, crossfadeFlag)
+            } else {
+                val curr = playbackQueue.getOrNull(currentTrackIndex)
+                if (curr != null) {
+                    if (!isFetchingRadioTrack) {
+                        isFetchingRadioTrack = true
+                        radioFetchJob?.cancel()
+                        radioFetchJob = scope.launch {
+                            try {
+                                val nextTrack = fetchNextRadioTrack(curr)
+                                withContext(Dispatchers.Main) {
+                                    if (nextTrack != null) {
+                                        playbackQueue.add(nextTrack)
+                                        playTrack(playbackQueue.size - 1, crossfadeFlag)
+                                    } else {
+                                        val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
+                                        playTrack(nextIndex, crossfadeFlag)
                                     }
                                 }
+                            } finally {
+                                isFetchingRadioTrack = false
                             }
-                            return
                         }
                     }
-                    isPlaying = false
-                    currentPosition = 0L
-                    exoPlayer?.seekTo(0L)
-                    exoPlayer?.pause()
-                    return
                 }
             }
+            return
         }
 
-        if (isInfiniteRadioEnabled && currentTrackIndex >= playbackQueue.size - 1 && repeatMode != RepeatMode.ALL) {
-            val curr = playbackQueue.getOrNull(currentTrackIndex)
-            if (curr != null) {
-                if (!isFetchingRadioTrack) {
-                    isFetchingRadioTrack = true
-                    radioFetchJob?.cancel()
-                    radioFetchJob = scope.launch {
-                        try {
-                            val nextTrack = fetchNextRadioTrack(curr)
-                            withContext(Dispatchers.Main) {
-                                if (nextTrack != null) {
-                                    playbackQueue.add(nextTrack)
-                                    playTrack(playbackQueue.size - 1, crossfadeFlag)
-                                } else {
-                                    val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
-                                    playTrack(nextIndex, crossfadeFlag)
-                                }
-                            }
-                        } finally {
-                            isFetchingRadioTrack = false
-                        }
-                    }
-                }
+        if (isAutoEnd && repeatMode == RepeatMode.OFF) {
+            val isQueueFinished = if (isShuffleEnabled) {
+                playedUris.size >= playbackQueue.size
+            } else {
+                currentTrackIndex >= playbackQueue.size - 1
+            }
+
+            if (isQueueFinished) {
+                isPlaying = false
+                currentPosition = 0L
+                exoPlayer?.seekTo(0L)
+                exoPlayer?.pause()
                 return
             }
         }
@@ -809,6 +816,16 @@ class PlayerViewModel : ViewModel() {
                 .edit()
                 .putBoolean("infinite_radio_enabled", isInfiniteRadioEnabled)
                 .apply()
+        }
+        if (isInfiniteRadioEnabled) {
+            val curr = playbackQueue.getOrNull(currentTrackIndex)
+            if (curr != null) {
+                val history = playbackQueue.take(currentTrackIndex + 1)
+                playbackQueue.clear()
+                playbackQueue.addAll(history)
+                currentTrackIndex = playbackQueue.size - 1
+                preFetchRadioTrack(curr)
+            }
         }
     }
 
@@ -905,7 +922,7 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun previous() {
-        if (!debouncer.tryAcquire("previous", 500L)) return
+        if (!debouncer.tryAcquire("track_nav", 800L)) return
         if (playbackQueue.isEmpty()) return
         radioFetchJob?.cancel()
         isFetchingRadioTrack = false
@@ -1099,7 +1116,10 @@ class PlayerViewModel : ViewModel() {
                 if (idx != -1) return idx
             }
         }
-        if (repeatMode == RepeatMode.OFF && currentTrackIndex >= playbackQueue.size - 1 && !isInfiniteRadioEnabled) {
+        if (isInfiniteRadioEnabled) {
+            return if (currentTrackIndex + 1 in playbackQueue.indices) currentTrackIndex + 1 else null
+        }
+        if (repeatMode == RepeatMode.OFF && currentTrackIndex >= playbackQueue.size - 1) {
             return null
         }
         return (currentTrackIndex + 1) % playbackQueue.size

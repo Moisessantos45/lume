@@ -821,10 +821,12 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         val totalY = kotlin.math.abs(dragAmountY)
                         val isHorizontal = totalX > totalY && totalX > 80f
                         if (isHorizontal) {
-                            if (dragAmountX > 100f) {
-                                viewModel.previous()
-                            } else if (dragAmountX < -100f) {
-                                viewModel.next()
+                            debouncer.guard("navSwipe", 800L) {
+                                if (dragAmountX > 100f) {
+                                    viewModel.previous()
+                                } else if (dragAmountX < -100f) {
+                                    viewModel.next()
+                                }
                             }
                             coroutineScope.launch { dragOffsetY.animateTo(0f) }
                         } else {
