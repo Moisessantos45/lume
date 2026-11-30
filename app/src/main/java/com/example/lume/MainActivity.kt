@@ -161,6 +161,17 @@ class PlayerViewModel : ViewModel() {
     private var isFetchingRadioTrack = false
     private var isPlayNextOnFetchComplete = false
     private var radioFetchJob: kotlinx.coroutines.Job? = null
+    private var radioFetchGeneration = 0L
+    private var radioSessionGeneration = 0L
+
+    private fun cancelPendingRadioFetch() {
+        radioFetchGeneration++
+        radioFetchJob?.cancel()
+        radioFetchJob = null
+        isFetchingRadioTrack = false
+        isPlayNextOnFetchComplete = false
+        isRadioCalculatingNext = false
+    }
 
     val customPlaylists = mutableStateListOf<Playlist>()
     val selectedPlaylistTracks = mutableStateListOf<Track>()
@@ -242,11 +253,20 @@ class PlayerViewModel : ViewModel() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 val currentUri = mediaItem?.localConfiguration?.uri?.toString()
-                val foundIdx = if (currentUri != null) playbackQueue.indexOfFirst { it.uri == currentUri } else -1
-                val newIdx = if (foundIdx != -1) foundIdx else ((currentTrackIndex + 1) % playbackQueue.size)
-                if (newIdx in playbackQueue.indices) {
-                    currentTrackIndex = newIdx
-                    val track = playbackQueue[newIdx]
+                val foundIdx = if (currentUri != null) {
+                    playbackQueue.indexOfFirst { it.uri == currentUri || Uri.parse(it.uri).toString() == currentUri }
+                } else -1
+
+                if (foundIdx != -1) {
+                    currentTrackIndex = foundIdx
+                    val track = playbackQueue[foundIdx]
+                    val d = exoPlayer?.duration ?: 0L
+                    if (d > 0L) {
+                        this@PlayerViewModel.duration = d
+                    } else if (track.durationMs > 0L) {
+                        this@PlayerViewModel.duration = track.durationMs
+                    }
+                    this@PlayerViewModel.currentPosition = 0L
                     appContext?.let { ctx ->
                         SmartShuffleService.instance.recordPlay(track, ctx)
                         ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
@@ -261,8 +281,25 @@ class PlayerViewModel : ViewModel() {
                         sessionHistoryUris.add(track.uri)
                         if (sessionHistoryUris.size > 25) sessionHistoryUris.removeAt(0)
                     }
-                    if (crossfadeSeconds == 0) {
-                        prepareNextGaplessTrack()
+                    prepareNextGaplessTrack()
+                    if (isInfiniteRadioEnabled && repeatMode != RepeatMode.ONE) {
+                        preFetchRadioTrack(track)
+                    }
+                } else if (playbackQueue.isNotEmpty()) {
+                    // Resync ExoPlayer if it transitioned to a stale track no longer in playbackQueue
+                    if (isInfiniteRadioEnabled && repeatMode != RepeatMode.ONE) {
+                        if (currentTrackIndex + 1 in playbackQueue.indices) {
+                            playTrack(currentTrackIndex + 1)
+                        } else {
+                            exoPlayer?.pause()
+                            val curr = playbackQueue.getOrNull(currentTrackIndex)
+                            if (curr != null) {
+                                preFetchRadioTrack(curr, autoPlayWhenDone = true)
+                            }
+                        }
+                    } else {
+                        val fallbackIdx = (currentTrackIndex + 1) % playbackQueue.size
+                        playTrack(fallbackIdx)
                     }
                 }
             }
@@ -386,6 +423,15 @@ class PlayerViewModel : ViewModel() {
                             }
                             currentPosition = lastPos
                             duration = if (track.durationMs < 0) 0L else track.durationMs
+                        }
+                        if (isInfiniteRadioEnabled) {
+                            playbackQueue.clear()
+                            playbackQueue.add(track)
+                            currentTrackIndex = 0
+                            clearPreloadedGaplessTracks()
+                            preFetchRadioTrack(track)
+                        } else if (crossfadeSeconds == 0) {
+                            prepareNextGaplessTrack()
                         }
                     }
                 }
@@ -577,10 +623,7 @@ class PlayerViewModel : ViewModel() {
     fun playTrack(index: Int, isCrossfade: Boolean = false) {
         if (!debouncer.tryAcquire("playTrack")) return
         if (index in playbackQueue.indices) {
-            radioFetchJob?.cancel()
-            isFetchingRadioTrack = false
-            isPlayNextOnFetchComplete = false
-            isRadioCalculatingNext = false
+            cancelPendingRadioFetch()
             currentTrackIndex = index
             var track = playbackQueue[index]
             appContext?.let { ctx ->
@@ -663,10 +706,8 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun playTrack(track: Track, newQueue: List<Track>, isCrossfade: Boolean = false) {
-        radioFetchJob?.cancel()
-        isFetchingRadioTrack = false
-        isPlayNextOnFetchComplete = false
-        isRadioCalculatingNext = false
+        radioSessionGeneration++
+        cancelPendingRadioFetch()
         activeSourceQueue.clear()
         activeSourceQueue.addAll(newQueue)
         if (isInfiniteRadioEnabled) {
@@ -732,6 +773,11 @@ class PlayerViewModel : ViewModel() {
             }
             return
         }
+        val token = ++radioFetchGeneration
+        val playlistSnapshot = playlist.toList()
+        val queueUrisSnapshot = playbackQueue.map { it.uri }.toSet()
+        val playedUrisSnapshot = playedUris.toSet()
+
         isFetchingRadioTrack = true
         isPlayNextOnFetchComplete = autoPlayWhenDone
         if (autoPlayWhenDone) {
@@ -740,22 +786,33 @@ class PlayerViewModel : ViewModel() {
         radioFetchJob?.cancel()
         radioFetchJob = scope.launch {
             try {
-                val nextTrack = fetchNextRadioTrack(current)
+                val nextTrack = fetchNextRadioTrack(
+                    current = current,
+                    playlistSnapshot = playlistSnapshot,
+                    queueUrisSnapshot = queueUrisSnapshot,
+                    playedUrisSnapshot = playedUrisSnapshot
+                )
                 withContext(Dispatchers.Main) {
+                    if (token != radioFetchGeneration || !isInfiniteRadioEnabled) {
+                        return@withContext
+                    }
                     val activeTrack = playbackQueue.getOrNull(currentTrackIndex)
                     if (activeTrack?.uri != current.uri) {
                         return@withContext
                     }
-                    if (isInfiniteRadioEnabled && nextTrack != null && !playbackQueue.any { it.uri == nextTrack.uri }) {
+                    val shouldPlayNow = isPlayNextOnFetchComplete
+                    if (nextTrack != null && playbackQueue.none { it.uri == nextTrack.uri }) {
                         playbackQueue.add(nextTrack)
-                        if (isPlayNextOnFetchComplete) {
+                        if (shouldPlayNow) {
+                            isFetchingRadioTrack = false
                             isPlayNextOnFetchComplete = false
                             isRadioCalculatingNext = false
                             playTrack(playbackQueue.size - 1)
                         } else if (crossfadeSeconds == 0) {
                             prepareNextGaplessTrack()
                         }
-                    } else if (isPlayNextOnFetchComplete) {
+                    } else if (shouldPlayNow && playbackQueue.isNotEmpty()) {
+                        isFetchingRadioTrack = false
                         isPlayNextOnFetchComplete = false
                         isRadioCalculatingNext = false
                         val nextIndex = (currentTrackIndex + 1) % playbackQueue.size
@@ -763,10 +820,12 @@ class PlayerViewModel : ViewModel() {
                     }
                 }
             } finally {
-                withContext(Dispatchers.Main) {
-                    isFetchingRadioTrack = false
-                    isPlayNextOnFetchComplete = false
-                    isRadioCalculatingNext = false
+                withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) {
+                    if (token == radioFetchGeneration) {
+                        isFetchingRadioTrack = false
+                        isPlayNextOnFetchComplete = false
+                        isRadioCalculatingNext = false
+                    }
                 }
             }
         }
@@ -838,6 +897,8 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun toggleInfiniteRadio() {
+        radioSessionGeneration++
+        cancelPendingRadioFetch()
         isInfiniteRadioEnabled = !isInfiniteRadioEnabled
         appContext?.let {
             it.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
@@ -852,14 +913,10 @@ class PlayerViewModel : ViewModel() {
                 playbackQueue.clear()
                 playbackQueue.addAll(history)
                 currentTrackIndex = playbackQueue.size - 1
+                clearPreloadedGaplessTracks()
                 preFetchRadioTrack(curr)
             }
         } else {
-            radioFetchJob?.cancel()
-            isFetchingRadioTrack = false
-            isPlayNextOnFetchComplete = false
-            isRadioCalculatingNext = false
-
             if (curr != null) {
                 val sourceIndex = activeSourceQueue.indexOfFirst { it.uri == curr.uri }
                 if (sourceIndex != -1) {
@@ -888,19 +945,21 @@ class PlayerViewModel : ViewModel() {
                 playbackQueue.addAll(playlist)
                 currentTrackIndex = 0
             }
-            if (crossfadeSeconds == 0) {
-                prepareNextGaplessTrack()
-            }
+            prepareNextGaplessTrack()
         }
     }
 
-    private suspend fun fetchNextRadioTrack(current: Track): Track? {
+    private suspend fun fetchNextRadioTrack(
+        current: Track,
+        playlistSnapshot: List<Track>,
+        queueUrisSnapshot: Set<String>,
+        playedUrisSnapshot: Set<String>
+    ): Track? {
         val ctx = appContext ?: return null
-        val candidates = playlist.filter { it.uri != current.uri }
+        val candidates = playlistSnapshot.filter { it.uri != current.uri }
         if (candidates.isEmpty()) return null
 
-        val queueUris = playbackQueue.map { it.uri }.toSet()
-        val unqueuedCandidates = candidates.filter { it.uri !in queueUris }
+        val unqueuedCandidates = candidates.filter { it.uri !in queueUrisSnapshot }
         val pool = if (unqueuedCandidates.isNotEmpty()) unqueuedCandidates else candidates
 
         try {
@@ -912,7 +971,7 @@ class PlayerViewModel : ViewModel() {
                     limit = 15,
                     recentUris = getRecentSessionUris()
                 )
-                val match = similar.firstOrNull { it.track.uri !in queueUris }?.track
+                val match = similar.firstOrNull { it.track.uri !in queueUrisSnapshot }?.track
                     ?: similar.firstOrNull()?.track
                 if (match != null) return match
             }
@@ -922,7 +981,7 @@ class PlayerViewModel : ViewModel() {
             val nextUri = SmartShuffleService.instance.nextSmartSong(
                 current.uri,
                 pool.map { it.uri },
-                playedUris,
+                playedUrisSnapshot,
                 ctx
             )
             if (nextUri != null) {
@@ -931,10 +990,12 @@ class PlayerViewModel : ViewModel() {
             }
         } catch (_: Exception) {}
 
-        return pool.firstOrNull { it.uri !in queueUris } ?: pool.randomOrNull()
+        return pool.firstOrNull { it.uri !in queueUrisSnapshot } ?: pool.randomOrNull()
     }
 
     fun startSongRadio(track: Track) {
+        val sessionToken = ++radioSessionGeneration
+        cancelPendingRadioFetch()
         isInfiniteRadioEnabled = true
         appContext?.let {
             it.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
@@ -945,6 +1006,7 @@ class PlayerViewModel : ViewModel() {
         if (activeSourceQueue.isEmpty()) {
             activeSourceQueue.addAll(playlist)
         }
+        val playlistSnapshot = playlist.toList()
         playbackQueue.clear()
         playbackQueue.add(track)
         playTrack(0)
@@ -955,18 +1017,32 @@ class PlayerViewModel : ViewModel() {
                 val initialSimilar = VectorSearchManager.findSimilarTracks(
                     context = ctx,
                     currentTrack = track,
-                    candidateTracks = playlist,
+                    candidateTracks = playlistSnapshot,
                     limit = 5,
                     recentUris = getRecentSessionUris()
                 ).map { it.track }.filter { it.uri != track.uri }.take(3)
 
                 if (initialSimilar.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
-                        playbackQueue.addAll(initialSimilar)
+                        if (sessionToken == radioSessionGeneration &&
+                            isInfiniteRadioEnabled &&
+                            playbackQueue.getOrNull(currentTrackIndex)?.uri == track.uri
+                        ) {
+                            val uniqueToAdd = initialSimilar.filter { sim -> playbackQueue.none { it.uri == sim.uri } }
+                            if (uniqueToAdd.isNotEmpty()) {
+                                playbackQueue.addAll(uniqueToAdd)
+                                prepareNextGaplessTrack()
+                            }
+                        }
                     }
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    fun toggleShuffle() {
+        isShuffleEnabled = !isShuffleEnabled
+        prepareNextGaplessTrack()
     }
 
     fun toggleRepeatMode() {
@@ -980,6 +1056,7 @@ class PlayerViewModel : ViewModel() {
             RepeatMode.ALL -> Player.REPEAT_MODE_OFF
             RepeatMode.ONE -> Player.REPEAT_MODE_ONE
         }
+        prepareNextGaplessTrack()
     }
 
         fun changePlaybackSpeed(speed: Float) {
@@ -998,10 +1075,7 @@ class PlayerViewModel : ViewModel() {
             seekTo(0L)
             return
         }
-        radioFetchJob?.cancel()
-        isFetchingRadioTrack = false
-        isPlayNextOnFetchComplete = false
-        isRadioCalculatingNext = false
+        cancelPendingRadioFetch()
         val prevIndex = if (currentTrackIndex - 1 < 0) playbackQueue.size - 1 else currentTrackIndex - 1
         playTrack(prevIndex)
     }
@@ -1143,6 +1217,7 @@ class PlayerViewModel : ViewModel() {
                 val trackRemainingMs = (player.duration - player.currentPosition).coerceAtLeast(0L)
                 sleepTimerRemainingSeconds = trackRemainingMs / 1000L
             }
+            clearPreloadedGaplessTracks()
         }
     }
 
@@ -1152,6 +1227,7 @@ class PlayerViewModel : ViewModel() {
         sleepTimerMinutes = null
         sleepTimerRemainingSeconds = null
         exoPlayer?.volume = 1f
+        prepareNextGaplessTrack()
     }
 
     fun setCrossfadeDuration(seconds: Int) {
@@ -1165,17 +1241,16 @@ class PlayerViewModel : ViewModel() {
         if (seconds == 0) {
             prepareNextGaplessTrack()
         } else {
-            exoPlayer?.let { player ->
-                while (player.mediaItemCount > 1) {
-                    player.removeMediaItem(player.mediaItemCount - 1)
-                }
-            }
+            clearPreloadedGaplessTracks()
         }
     }
 
     fun getNextTrackIndexPreview(): Int? {
         if (playbackQueue.isEmpty()) return null
         if (repeatMode == RepeatMode.ONE) return currentTrackIndex
+        if (isInfiniteRadioEnabled) {
+            return if (currentTrackIndex + 1 in playbackQueue.indices) currentTrackIndex + 1 else null
+        }
         if (isShuffleEnabled) {
             val currentUri = playbackQueue.getOrNull(currentTrackIndex)?.uri ?: ""
             val candidates = playbackQueue.map { it.uri }
@@ -1187,19 +1262,31 @@ class PlayerViewModel : ViewModel() {
                 if (idx != -1) return idx
             }
         }
-        if (isInfiniteRadioEnabled) {
-            return if (currentTrackIndex + 1 in playbackQueue.indices) currentTrackIndex + 1 else null
-        }
         if (repeatMode == RepeatMode.OFF && currentTrackIndex >= playbackQueue.size - 1) {
             return null
         }
         return (currentTrackIndex + 1) % playbackQueue.size
     }
 
+    private fun clearPreloadedGaplessTracks() {
+        val player = exoPlayer ?: return
+        val currIdx = player.currentMediaItemIndex
+        if (currIdx == androidx.media3.common.C.INDEX_UNSET) return
+        if (player.mediaItemCount > currIdx + 1) {
+            player.removeMediaItems(currIdx + 1, player.mediaItemCount)
+        }
+        if (currIdx > 0) {
+            player.removeMediaItems(0, currIdx)
+        }
+    }
+
     private fun prepareNextGaplessTrack() {
         val player = exoPlayer ?: return
+        clearPreloadedGaplessTracks()
         if (crossfadeSeconds != 0) return
-        if (player.mediaItemCount > 1) return
+        if (repeatMode == RepeatMode.ONE) return
+        if (sleepTimerMinutes == 0) return
+        if (player.mediaItemCount == 0) return
         val nextIdx = getNextTrackIndexPreview() ?: return
         if (nextIdx in playbackQueue.indices) {
             val nextTrack = playbackQueue[nextIdx]
@@ -1304,6 +1391,8 @@ class PlayerViewModel : ViewModel() {
 
     fun clearAll(context: Context) {
         if (!debouncer.tryAcquire("clearAll")) return
+        radioSessionGeneration++
+        cancelPendingRadioFetch()
         playlist.clear()
         playbackQueue.clear()
         folders.clear()

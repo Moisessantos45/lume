@@ -1168,7 +1168,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = { debouncer.guard("shuffle") { viewModel.isShuffleEnabled = !viewModel.isShuffleEnabled } }
+                            onClick = { debouncer.guard("shuffle") { viewModel.toggleShuffle() } }
                         ) {
                             val isShuffleActive = viewModel.isShuffleEnabled
                             Box(
@@ -1619,7 +1619,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = { debouncer.guard("shuffle") { viewModel.isShuffleEnabled = !viewModel.isShuffleEnabled } }
+                        onClick = { debouncer.guard("shuffle") { viewModel.toggleShuffle() } }
                     ) {
                         val isShuffleActive = viewModel.isShuffleEnabled
                         Box(
