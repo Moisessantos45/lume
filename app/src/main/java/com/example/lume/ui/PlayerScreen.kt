@@ -823,11 +823,13 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         val totalY = kotlin.math.abs(dragAmountY)
                         val isHorizontal = totalX > totalY && totalX > 80f
                         if (isHorizontal) {
-                            debouncer.guard("navSwipe", 800L) {
-                                if (dragAmountX > 100f) {
-                                    viewModel.previous()
-                                } else if (dragAmountX < -100f) {
-                                    viewModel.next()
+                            if (!viewModel.isRadioCalculatingNext) {
+                                debouncer.guard("navSwipe", 800L) {
+                                    if (dragAmountX > 100f) {
+                                        viewModel.previous()
+                                    } else if (dragAmountX < -100f) {
+                                        viewModel.next()
+                                    }
                                 }
                             }
                             coroutineScope.launch { dragOffsetY.animateTo(0f) }
@@ -1191,12 +1193,13 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         }
                         IconButton(
                             onClick = { viewModel.previous() },
+                            enabled = !viewModel.isRadioCalculatingNext,
                             modifier = Modifier.size(42.dp)
                         ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_skip_previous),
                                 contentDescription = null,
-                                tint = TextPrimary,
+                                tint = if (!viewModel.isRadioCalculatingNext) TextPrimary else TextPrimary.copy(alpha = 0.35f),
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -1220,6 +1223,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         }
                         IconButton(
                             onClick = { viewModel.next() },
+                            enabled = !viewModel.isRadioCalculatingNext,
                             modifier = Modifier.size(42.dp)
                         ) {
                             if (viewModel.isRadioCalculatingNext) {
@@ -1640,12 +1644,13 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     }
                     IconButton(
                         onClick = { viewModel.previous() },
+                        enabled = !viewModel.isRadioCalculatingNext,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_skip_previous),
                             contentDescription = null,
-                            tint = TextPrimary,
+                            tint = if (!viewModel.isRadioCalculatingNext) TextPrimary else TextPrimary.copy(alpha = 0.35f),
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -1669,6 +1674,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     }
                     IconButton(
                         onClick = { viewModel.next() },
+                        enabled = !viewModel.isRadioCalculatingNext,
                         modifier = Modifier.size(48.dp)
                     ) {
                         if (viewModel.isRadioCalculatingNext) {

@@ -1001,11 +1001,14 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(track.artist, fontSize = 12.sp, color = TextSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { viewModel.previous() }) {
+                    IconButton(
+                        onClick = { viewModel.previous() },
+                        enabled = !viewModel.isRadioCalculatingNext
+                    ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_skip_previous),
                             contentDescription = null,
-                            tint = TextPrimary
+                            tint = if (!viewModel.isRadioCalculatingNext) TextPrimary else TextPrimary.copy(alpha = 0.35f)
                         )
                     }
                     Surface(
@@ -1025,7 +1028,10 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                             )
                         }
                     }
-                    IconButton(onClick = { viewModel.next() }) {
+                    IconButton(
+                        onClick = { viewModel.next() },
+                        enabled = !viewModel.isRadioCalculatingNext
+                    ) {
                         if (viewModel.isRadioCalculatingNext) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),

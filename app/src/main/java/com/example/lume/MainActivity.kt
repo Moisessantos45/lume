@@ -127,6 +127,7 @@ class PlayerViewModel : ViewModel() {
     val playlist = mutableStateListOf<Track>()
     val recentTracks = mutableStateListOf<Track>()
     val playbackQueue = mutableStateListOf<Track>()
+    val activeSourceQueue = mutableListOf<Track>()
     val folders = mutableStateListOf<String>()
     var currentTrackIndex by mutableIntStateOf(-1)
     var isPlaying by mutableStateOf(false)
@@ -345,6 +346,8 @@ class PlayerViewModel : ViewModel() {
                 recentTracks.addAll(loadedRecent)
                 folders.clear()
                 folders.addAll(loadedFolders)
+                activeSourceQueue.clear()
+                activeSourceQueue.addAll(loadedTracks)
                 playbackQueue.clear()
                 playbackQueue.addAll(loadedTracks)
 
@@ -662,7 +665,8 @@ class PlayerViewModel : ViewModel() {
         isFetchingRadioTrack = false
         isPlayNextOnFetchComplete = false
         isRadioCalculatingNext = false
-        isRadioCalculatingNext = false
+        activeSourceQueue.clear()
+        activeSourceQueue.addAll(newQueue)
         if (isInfiniteRadioEnabled) {
             playbackQueue.clear()
             playbackQueue.add(track)
@@ -767,6 +771,7 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun next(isAutoEnd: Boolean = false) {
+        if (!isAutoEnd && isRadioCalculatingNext) return
         val cooldown = if (isAutoEnd) 250L else 800L
         if (!isAutoEnd) {
             if (!debouncer.tryAcquire("track_nav", cooldown)) return
@@ -838,14 +843,51 @@ class PlayerViewModel : ViewModel() {
                 .putBoolean("infinite_radio_enabled", isInfiniteRadioEnabled)
                 .apply()
         }
+        val curr = playbackQueue.getOrNull(currentTrackIndex)
         if (isInfiniteRadioEnabled) {
-            val curr = playbackQueue.getOrNull(currentTrackIndex)
             if (curr != null) {
                 val history = playbackQueue.take(currentTrackIndex + 1)
                 playbackQueue.clear()
                 playbackQueue.addAll(history)
                 currentTrackIndex = playbackQueue.size - 1
                 preFetchRadioTrack(curr)
+            }
+        } else {
+            radioFetchJob?.cancel()
+            isFetchingRadioTrack = false
+            isPlayNextOnFetchComplete = false
+            isRadioCalculatingNext = false
+
+            if (curr != null) {
+                val sourceIndex = activeSourceQueue.indexOfFirst { it.uri == curr.uri }
+                if (sourceIndex != -1) {
+                    playbackQueue.clear()
+                    playbackQueue.addAll(activeSourceQueue)
+                    currentTrackIndex = sourceIndex
+                } else {
+                    val libraryIndex = playlist.indexOfFirst { it.uri == curr.uri }
+                    if (libraryIndex != -1) {
+                        playbackQueue.clear()
+                        playbackQueue.addAll(playlist)
+                        currentTrackIndex = libraryIndex
+                    } else if (activeSourceQueue.isNotEmpty()) {
+                        playbackQueue.clear()
+                        playbackQueue.add(curr)
+                        playbackQueue.addAll(activeSourceQueue)
+                        currentTrackIndex = 0
+                    }
+                }
+            } else if (activeSourceQueue.isNotEmpty()) {
+                playbackQueue.clear()
+                playbackQueue.addAll(activeSourceQueue)
+                currentTrackIndex = 0
+            } else if (playlist.isNotEmpty()) {
+                playbackQueue.clear()
+                playbackQueue.addAll(playlist)
+                currentTrackIndex = 0
+            }
+            if (crossfadeSeconds == 0) {
+                prepareNextGaplessTrack()
             }
         }
     }
@@ -898,6 +940,9 @@ class PlayerViewModel : ViewModel() {
                 .putBoolean("infinite_radio_enabled", true)
                 .apply()
         }
+        if (activeSourceQueue.isEmpty()) {
+            activeSourceQueue.addAll(playlist)
+        }
         playbackQueue.clear()
         playbackQueue.add(track)
         playTrack(0)
@@ -943,6 +988,7 @@ class PlayerViewModel : ViewModel() {
     }
 
     fun previous() {
+        if (isRadioCalculatingNext) return
         if (!debouncer.tryAcquire("track_nav", 800L)) return
         if (playbackQueue.isEmpty()) return
         val pos = exoPlayer?.currentPosition ?: currentPosition
