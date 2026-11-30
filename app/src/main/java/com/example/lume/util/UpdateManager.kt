@@ -183,16 +183,28 @@ object UpdateManager {
     }
 
     fun showUpdateNotification(context: Context, newVersion: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+        }
+
         val channelId = "lume_updates_channel"
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = android.app.NotificationChannel(
                 channelId,
-                "Actualizaciones de la aplicación",
-                android.app.NotificationManager.IMPORTANCE_DEFAULT
+                "Actualizaciones",
+                android.app.NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Notificaciones de nuevas versiones de Lume"
+                enableLights(true)
+                enableVibration(true)
             }
             notificationManager.createNotificationChannel(channel)
         }
@@ -214,12 +226,13 @@ object UpdateManager {
         )
 
         val notification = androidx.core.app.NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(com.example.lume.R.drawable.ic_play)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Nueva versión de Lume ($newVersion)")
             .setContentText("Toca aquí para ver detalles y descargar la actualización.")
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+            .setDefaults(androidx.core.app.NotificationCompat.DEFAULT_ALL)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
             .build()
 
         notificationManager.notify(1001, notification)

@@ -1,5 +1,8 @@
 package com.example.lume
 
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
+import android.Manifest
 import android.content.Context
 import com.example.lume.data.VectorSearchManager
 import com.example.lume.ui.MainScreen
@@ -1553,11 +1556,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        handleNotificationNavigation(intent)
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            checkAppUpdateAndNotify()
+        }
+    }
+
+    private fun checkAppUpdateAndNotify() {
         lifecycleScope.launch(Dispatchers.IO) {
             com.example.lume.util.UpdateManager.cleanupPendingApks(applicationContext)
             try {
@@ -1569,15 +1576,29 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (_: Exception) {}
         }
-        setContent {
-            val permissionLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) {}
-            LaunchedEffect(Unit) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleNotificationNavigation(intent)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            ) {
+                checkAppUpdateAndNotify()
+            } else {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        } else {
+            checkAppUpdateAndNotify()
+        }
+
+        setContent {
             LaunchedEffect(playerViewModel.isPlaying) {
                 while (playerViewModel.isPlaying) {
                     playerViewModel.updateProgress()
