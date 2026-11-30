@@ -29,6 +29,7 @@ class PlaybackService : MediaSessionService() {
             val p = ExoPlayer.Builder(context.applicationContext)
                 .setAudioAttributes(attrs, true)
                 .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL)
                 .build()
             p.addListener(object : Player.Listener {
                 override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -60,7 +61,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         synchronized(initLock) {
-            if (!initStarted) {
+            if (!initStarted || playerInstance == null) {
                 initStarted = true
                 playerInstance = createLumePlayer(this)
             }
@@ -119,6 +120,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        try {
+            enhancer?.release()
+        } catch (_: Exception) {}
+        enhancer = null
         mediaSession?.run {
             removeSession(this)
             player.release()

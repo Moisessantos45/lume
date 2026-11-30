@@ -155,6 +155,12 @@ class PlayerViewModel : ViewModel() {
     fun getRecentSessionUris(): List<String> = synchronized(sessionHistoryUris) { sessionHistoryUris.toList() }
     private var lastCountedTrackUri: String? = null
     private var lastCountedPosition: Long = -1L
+    private var lastErrorRecoveryUri: String? = null
+    private var lastErrorRecoveryCount = 0
+    private var lastErrorRecoveryTimeMs = 0L
+    private var pendingStatsTrackUri: String? = null
+    private var pendingStatsMs: Long = 0L
+    private var progressTickCount = 0
     private var repository: MusicRepository? = null
     private val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val debouncer = Debouncer()
@@ -317,10 +323,52 @@ class PlayerViewModel : ViewModel() {
                 }
                 val currentPos = exoPlayer?.currentPosition ?: 0L
                 val dur = exoPlayer?.duration ?: 0L
-                if (dur <= 0L || currentPos < (dur - 2500L).coerceAtLeast(0L)) {
+                if (dur <= 0L || (currentPos < 1000L && dur > 5000L)) {
                     return
                 }
                 this@PlayerViewModel.next(isAutoEnd = true)
+            }
+        }
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            Log.e("PlayerViewModel", "ExoPlayer error (${error.errorCodeName}): ${error.message}", error)
+            val player = exoPlayer ?: return
+            val track = playbackQueue.getOrNull(currentTrackIndex) ?: return
+            val resumePos = player.currentPosition.takeIf { it > 0L } ?: currentPosition.coerceAtLeast(0L)
+            currentPosition = resumePos
+            appContext?.let { ctx ->
+                ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("last_track_uri", track.uri)
+                    .putLong("last_track_position", resumePos)
+                    .apply()
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            if (lastErrorRecoveryUri != track.uri || (now - lastErrorRecoveryTimeMs) > 30_000L) {
+                lastErrorRecoveryUri = track.uri
+                lastErrorRecoveryCount = 0
+            }
+
+            if (lastErrorRecoveryCount < 2) {
+                lastErrorRecoveryCount++
+                lastErrorRecoveryTimeMs = now
+                Log.w("PlayerViewModel", "Recovering playback #$lastErrorRecoveryCount for ${track.title} at ${resumePos}ms")
+                val metadata = androidx.media3.common.MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .build()
+                val mediaItem = MediaItem.Builder()
+                    .setUri(Uri.parse(track.uri))
+                    .setMediaMetadata(metadata)
+                    .build()
+                player.setMediaItem(mediaItem, resumePos)
+                player.prepare()
+                player.play()
+                if (crossfadeSeconds == 0) {
+                    prepareNextGaplessTrack()
+                }
+            } else {
+                this@PlayerViewModel.isPlaying = false
             }
         }
     }
@@ -329,10 +377,13 @@ class PlayerViewModel : ViewModel() {
         appContext = context.applicationContext
         repository = MusicRepository.get(context)
         observePlaylists(context)
-        
+
+        withContext(Dispatchers.Main) {
+            PlaybackService.playerViewModelInstance = this@PlayerViewModel
+        }
+
         val player = PlaybackService.playerInstance ?: run {
             withContext(Dispatchers.Main) {
-                PlaybackService.playerViewModelInstance = this@PlayerViewModel
                 context.startService(Intent(context, PlaybackService::class.java))
             }
             waitForPlayerInstance(context)
@@ -347,9 +398,25 @@ class PlayerViewModel : ViewModel() {
                 RepeatMode.ONE -> Player.REPEAT_MODE_ONE
             }
             this@PlayerViewModel.isPlaying = player.isPlaying
-            val d = player.duration
-            this@PlayerViewModel.duration = if (d < 0) 0L else d
-            this@PlayerViewModel.currentPosition = player.currentPosition
+            if (player.currentMediaItem != null) {
+                val d = player.duration
+                if (d > 0L) this@PlayerViewModel.duration = d
+                this@PlayerViewModel.currentPosition = player.currentPosition
+            } else if (currentTrackIndex in playbackQueue.indices) {
+                val track = playbackQueue[currentTrackIndex]
+                val prefs = context.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                val savedUri = prefs.getString("last_track_uri", null)
+                val savedPos = if (savedUri == track.uri) prefs.getLong("last_track_position", 0L) else 0L
+                val restoredPos = if (this@PlayerViewModel.currentPosition > 0L) {
+                    this@PlayerViewModel.currentPosition
+                } else {
+                    savedPos
+                }
+                this@PlayerViewModel.currentPosition = restoredPos
+                if (this@PlayerViewModel.duration <= 0L && track.durationMs > 0L) {
+                    this@PlayerViewModel.duration = track.durationMs
+                }
+            }
         }
         if (playlist.isEmpty()) {
             loadSavedState(context)
@@ -624,6 +691,8 @@ class PlayerViewModel : ViewModel() {
         if (!debouncer.tryAcquire("playTrack")) return
         if (index in playbackQueue.indices) {
             cancelPendingRadioFetch()
+            lastErrorRecoveryUri = null
+            lastErrorRecoveryCount = 0
             currentTrackIndex = index
             var track = playbackQueue[index]
             appContext?.let { ctx ->
@@ -728,11 +797,24 @@ class PlayerViewModel : ViewModel() {
         if (!debouncer.tryAcquire("togglePlay")) return
         exoPlayer?.let { player ->
             if (player.isPlaying) {
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                currentPosition = pos
                 player.pause()
+                if (currentTrackIndex in playbackQueue.indices) {
+                    val track = playbackQueue[currentTrackIndex]
+                    appContext?.let { ctx ->
+                        ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("last_track_uri", track.uri)
+                            .putLong("last_track_position", pos)
+                            .apply()
+                    }
+                    flushPendingListeningStats(force = true)
+                }
             } else {
                 if (currentTrackIndex in playbackQueue.indices) {
+                    val track = playbackQueue[currentTrackIndex]
                     if (player.currentMediaItem == null) {
-                        val track = playbackQueue[currentTrackIndex]
                         val metadata = androidx.media3.common.MediaMetadata.Builder()
                             .setTitle(track.title)
                             .setArtist(track.artist)
@@ -741,10 +823,14 @@ class PlayerViewModel : ViewModel() {
                             .setUri(Uri.parse(track.uri))
                             .setMediaMetadata(metadata)
                             .build()
-                        player.setMediaItem(mediaItem)
+                        player.setMediaItem(mediaItem, currentPosition.coerceAtLeast(0L))
                         player.prepare()
-                        player.seekTo(currentPosition)
+                        if (crossfadeSeconds == 0) {
+                            prepareNextGaplessTrack()
+                        }
                     } else if (player.playbackState == Player.STATE_IDLE) {
+                        val resumePos = player.currentPosition.takeIf { it > 0L } ?: currentPosition.coerceAtLeast(0L)
+                        player.seekTo(resumePos)
                         player.prepare()
                     } else if (player.playbackState == Player.STATE_ENDED) {
                         player.seekTo(0L)
@@ -1127,59 +1213,92 @@ class PlayerViewModel : ViewModel() {
 
             if (currentTrackIndex in playbackQueue.indices) {
                 val track = playbackQueue[currentTrackIndex]
-                appContext?.let { ctx ->
-                    val prefs = ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
-                    prefs.edit()
-                        .putString("last_track_uri", track.uri)
-                        .putLong("last_track_position", currentPosition)
-                        .apply()
-
-                    val statsPrefs = ctx.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
-                    val totalTime = statsPrefs.getLong("total_listening_time_ms", 0L) + 500L
-                    val rawSongTimes = statsPrefs.getString("song_listening_times", null)
-                    val songTimesJson = if (rawSongTimes != null) org.json.JSONObject(rawSongTimes) else org.json.JSONObject()
-                    val currentSongTime = songTimesJson.optLong(track.uri, 0L) + 500L
-                    songTimesJson.put(track.uri, currentSongTime)
-                    val cal = java.util.Calendar.getInstance()
-                    val weekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR).toString().padStart(2, '0')}"
-                    val monthKey = "${cal.get(java.util.Calendar.YEAR)}-${(cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
-
-                    val storedWeekKey = statsPrefs.getString("current_week_key", null)
-                    val rawWeeklySongTimes = if (storedWeekKey == weekKey) statsPrefs.getString("song_listening_times_weekly", null) else null
-                    val weeklySongTimesJson = if (rawWeeklySongTimes != null) org.json.JSONObject(rawWeeklySongTimes) else org.json.JSONObject()
-                    weeklySongTimesJson.put(track.uri, weeklySongTimesJson.optLong(track.uri, 0L) + 500L)
-                    val storedMonthKey = statsPrefs.getString("current_month_key", null)
-                    val rawMonthlySongTimes = if (storedMonthKey == monthKey) statsPrefs.getString("song_listening_times_monthly", null) else null
-                    val monthlySongTimesJson = if (rawMonthlySongTimes != null) org.json.JSONObject(rawMonthlySongTimes) else org.json.JSONObject()
-                    monthlySongTimesJson.put(track.uri, monthlySongTimesJson.optLong(track.uri, 0L) + 500L)
-
-                    val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
-                    val rawHourTimes = statsPrefs.getString("hour_listening_times", null)
-                    val hourTimesJson = if (rawHourTimes != null) org.json.JSONObject(rawHourTimes) else org.json.JSONObject()
-                    val currentHourTime = hourTimesJson.optLong(hour.toString(), 0L) + 500L
-                    hourTimesJson.put(hour.toString(), currentHourTime)
-
-                    val isNewOrRepeated = track.uri != lastCountedTrackUri || (track.uri == lastCountedTrackUri && currentPosition < lastCountedPosition - 1000L && lastCountedPosition > 2000L)
-                    if (isNewOrRepeated) {
-                        lastCountedTrackUri = track.uri
-                        val playCountsStr = statsPrefs.getString("song_play_counts", null)
-                        val playCountsJson = if (playCountsStr != null) org.json.JSONObject(playCountsStr) else org.json.JSONObject()
-                        val currentPlayCount = playCountsJson.optInt(track.uri, 0) + 1
-                        playCountsJson.put(track.uri, currentPlayCount)
-                        statsPrefs.edit().putString("song_play_counts", playCountsJson.toString()).apply()
-                    }
-                    lastCountedPosition = currentPosition
-
-                    statsPrefs.edit()
-                        .putLong("total_listening_time_ms", totalTime)
-                        .putString("song_listening_times", songTimesJson.toString())
-                        .putString("song_listening_times_weekly", weeklySongTimesJson.toString())
-                        .putString("current_week_key", weekKey)
-                        .putString("song_listening_times_monthly", monthlySongTimesJson.toString())
-                        .putString("current_month_key", monthKey)
-                        .putString("hour_listening_times", hourTimesJson.toString())
-                        .apply()
+                progressTickCount++
+                if (pendingStatsTrackUri != null && pendingStatsTrackUri != track.uri) {
+                    flushPendingListeningStats(force = true)
                 }
+                pendingStatsTrackUri = track.uri
+                pendingStatsMs += 500L
+
+                val isNewOrRepeated = track.uri != lastCountedTrackUri ||
+                    (track.uri == lastCountedTrackUri && currentPosition < lastCountedPosition - 1000L && lastCountedPosition > 2000L)
+                if (isNewOrRepeated) {
+                    lastCountedTrackUri = track.uri
+                    val uriToCount = track.uri
+                    appContext?.let { ctx ->
+                        scope.launch {
+                            val statsPrefs = ctx.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
+                            val playCountsStr = statsPrefs.getString("song_play_counts", null)
+                            val playCountsJson = if (playCountsStr != null) org.json.JSONObject(playCountsStr) else org.json.JSONObject()
+                            playCountsJson.put(uriToCount, playCountsJson.optInt(uriToCount, 0) + 1)
+                            statsPrefs.edit().putString("song_play_counts", playCountsJson.toString()).apply()
+                        }
+                    }
+                }
+                lastCountedPosition = currentPosition
+
+                if (progressTickCount % 4 == 0) {
+                    val posSnapshot = currentPosition
+                    val uriSnapshot = track.uri
+                    appContext?.let { ctx ->
+                        ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("last_track_uri", uriSnapshot)
+                            .putLong("last_track_position", posSnapshot)
+                            .apply()
+                    }
+                }
+                if (pendingStatsMs >= 5000L) {
+                    flushPendingListeningStats(force = false)
+                }
+            }
+        }
+    }
+
+    private fun flushPendingListeningStats(force: Boolean) {
+        val uri = pendingStatsTrackUri ?: return
+        val deltaMs = pendingStatsMs
+        if (deltaMs <= 0L || (!force && deltaMs < 5000L)) return
+        pendingStatsMs = 0L
+        val ctx = appContext ?: return
+        scope.launch {
+            try {
+                val statsPrefs = ctx.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
+                val totalTime = statsPrefs.getLong("total_listening_time_ms", 0L) + deltaMs
+                val rawSongTimes = statsPrefs.getString("song_listening_times", null)
+                val songTimesJson = if (rawSongTimes != null) org.json.JSONObject(rawSongTimes) else org.json.JSONObject()
+                songTimesJson.put(uri, songTimesJson.optLong(uri, 0L) + deltaMs)
+
+                val cal = java.util.Calendar.getInstance()
+                val weekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR).toString().padStart(2, '0')}"
+                val monthKey = "${cal.get(java.util.Calendar.YEAR)}-${(cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
+
+                val storedWeekKey = statsPrefs.getString("current_week_key", null)
+                val rawWeeklySongTimes = if (storedWeekKey == weekKey) statsPrefs.getString("song_listening_times_weekly", null) else null
+                val weeklySongTimesJson = if (rawWeeklySongTimes != null) org.json.JSONObject(rawWeeklySongTimes) else org.json.JSONObject()
+                weeklySongTimesJson.put(uri, weeklySongTimesJson.optLong(uri, 0L) + deltaMs)
+
+                val storedMonthKey = statsPrefs.getString("current_month_key", null)
+                val rawMonthlySongTimes = if (storedMonthKey == monthKey) statsPrefs.getString("song_listening_times_monthly", null) else null
+                val monthlySongTimesJson = if (rawMonthlySongTimes != null) org.json.JSONObject(rawMonthlySongTimes) else org.json.JSONObject()
+                monthlySongTimesJson.put(uri, monthlySongTimesJson.optLong(uri, 0L) + deltaMs)
+
+                val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                val rawHourTimes = statsPrefs.getString("hour_listening_times", null)
+                val hourTimesJson = if (rawHourTimes != null) org.json.JSONObject(rawHourTimes) else org.json.JSONObject()
+                hourTimesJson.put(hour.toString(), hourTimesJson.optLong(hour.toString(), 0L) + deltaMs)
+
+                statsPrefs.edit()
+                    .putLong("total_listening_time_ms", totalTime)
+                    .putString("song_listening_times", songTimesJson.toString())
+                    .putString("song_listening_times_weekly", weeklySongTimesJson.toString())
+                    .putString("current_week_key", weekKey)
+                    .putString("song_listening_times_monthly", monthlySongTimesJson.toString())
+                    .putString("current_month_key", monthKey)
+                    .putString("hour_listening_times", hourTimesJson.toString())
+                    .apply()
+            } catch (e: Exception) {
+                Log.w("PlayerViewModel", "Failed to flush listening stats", e)
             }
         }
     }
@@ -1387,6 +1506,8 @@ class PlayerViewModel : ViewModel() {
         statsPrefs.edit().clear().apply()
         lastCountedTrackUri = null
         lastCountedPosition = -1L
+        pendingStatsTrackUri = null
+        pendingStatsMs = 0L
     }
 
     fun clearAll(context: Context) {
@@ -1445,6 +1566,7 @@ class PlayerViewModel : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
+        flushPendingListeningStats(force = true)
         PlaybackService.playerViewModelInstance = null
         PlaybackService.playerInstance?.removeListener(playerListener)
     }
