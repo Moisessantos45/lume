@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
@@ -138,6 +139,12 @@ fun VectorScreen(viewModel: PlayerViewModel) {
 
     fun startApiVectorization() {
         if (isProcessing) return
+        if (sendScopeMode == ApiSendScope.MISSING_ONLY && ((viewModel.playlist.size - (stats?.totalVectors ?: 0)) <= 0)) {
+            scope.launch {
+                snackbarHostState.showSnackbar("No hay canciones pendientes de vectorizar.")
+            }
+            return
+        }
         scope.launch {
             val allTracks = viewModel.playlist.toList()
             if (allTracks.isEmpty()) {
@@ -529,10 +536,10 @@ fun VectorScreen(viewModel: PlayerViewModel) {
                                     )
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
-                                        color = Color(0xFF81C784).copy(alpha = 0.20f)
+                                        color = if (missingEstimated == 0) Color(0xFF81C784).copy(alpha = 0.20f) else Color(0xFF81C784).copy(alpha = 0.20f)
                                     ) {
                                         Text(
-                                            text = "Ahorro de datos",
+                                            text = if (missingEstimated == 0) "Al día (0)" else "Ahorro de datos",
                                             fontSize = 9.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color(0xFFA5D6A7),
@@ -595,26 +602,31 @@ fun VectorScreen(viewModel: PlayerViewModel) {
                         }
                     }
 
+                    val isMissingEmpty = sendScopeMode == ApiSendScope.MISSING_ONLY && missingEstimated <= 0
+                    val canStartApi = !isProcessing && totalSongs > 0 && !isMissingEmpty
+
                     // Botón principal
                     Button(
                         onClick = { startApiVectorization() },
-                        enabled = !isProcessing && totalSongs > 0,
+                        enabled = canStartApi,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AccentCoral,
-                            contentColor = Color.White
+                            contentColor = Color.White,
+                            disabledContainerColor = if (isMissingEmpty) Color.White.copy(alpha = 0.08f) else AccentCoral.copy(alpha = 0.35f),
+                            disabledContentColor = if (isMissingEmpty) TextSub.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.5f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
+                            imageVector = if (isMissingEmpty) Icons.Default.Check else Icons.Default.Refresh,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = if (canStartApi) Color.White else (if (isMissingEmpty) TextSub.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.5f)),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Iniciar Vectorización con la API",
+                            text = if (isMissingEmpty) "No hay canciones pendientes de vectorizar" else "Iniciar Vectorización con la API",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold
                         )
