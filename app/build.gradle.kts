@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.lume"
         minSdk = 27
         targetSdk = 36
-        versionCode = 2
-        versionName = "5.6.6"
+        versionCode = 3
+        versionName = "5.6.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
