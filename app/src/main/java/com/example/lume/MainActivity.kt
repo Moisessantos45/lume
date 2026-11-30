@@ -8,6 +8,8 @@ import com.example.lume.data.VectorSearchManager
 import com.example.lume.ui.MainScreen
 import com.example.lume.ui.PlayerScreen
 import android.os.Build
+import android.os.SystemClock
+import android.util.Log
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -1579,12 +1581,30 @@ class PlayerViewModel : ViewModel() {
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val TAG = "MainActivity"
+        private const val UPDATE_CHECK_COOLDOWN_MS = 15 * 60 * 1000L
+    }
+
     private val playerViewModel: PlayerViewModel by viewModels()
+    private var updateCheckJob: kotlinx.coroutines.Job? = null
+    private var lastUpdateCheckElapsedMs: Long? = null
+
+    private fun hasNotificationPermission(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+    }
 
     override fun onStart() {
         super.onStart()
         lifecycleScope.launch(Dispatchers.IO) {
             playerViewModel.initPlayer(applicationContext)
+        }
+        if (hasNotificationPermission()) {
+            checkAppUpdateAndNotify(force = false)
         }
     }
 
@@ -1606,21 +1626,39 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
-            checkAppUpdateAndNotify()
+            checkAppUpdateAndNotify(force = true)
+        } else {
+            Log.w(TAG, "POST_NOTIFICATIONS permission denied; update notifications disabled")
         }
     }
 
-    private fun checkAppUpdateAndNotify() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            com.example.lume.util.UpdateManager.cleanupPendingApks(applicationContext)
+    private fun checkAppUpdateAndNotify(force: Boolean = false) {
+        if (updateCheckJob?.isActive == true) return
+        val now = SystemClock.elapsedRealtime()
+        val lastCheck = lastUpdateCheckElapsedMs
+        if (!force && lastCheck != null && (now - lastCheck) < UPDATE_CHECK_COOLDOWN_MS) {
+            return
+        }
+        updateCheckJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val updateResult = com.example.lume.util.UpdateManager.checkUpdate(applicationContext)
                 updateResult.onSuccess { updateInfo ->
+                    lastUpdateCheckElapsedMs = SystemClock.elapsedRealtime()
                     if (updateInfo != null) {
-                        com.example.lume.util.UpdateManager.showUpdateNotification(applicationContext, updateInfo.remoteVersion)
+                        Log.d(TAG, "New app version found: ${updateInfo.remoteVersion}")
+                        com.example.lume.util.UpdateManager.showUpdateNotification(
+                            applicationContext,
+                            updateInfo.remoteVersion
+                        )
+                    } else {
+                        Log.d(TAG, "App is up to date")
                     }
+                }.onFailure { error ->
+                    Log.w(TAG, "Failed to check for app updates", error)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.e(TAG, "Unexpected error checking for app updates", e)
+            }
         }
     }
 
@@ -1630,18 +1668,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         handleNotificationNavigation(intent)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-            ) {
-                checkAppUpdateAndNotify()
-            } else {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        } else {
-            checkAppUpdateAndNotify()
+        lifecycleScope.launch(Dispatchers.IO) {
+            com.example.lume.util.UpdateManager.cleanupPendingApks(applicationContext)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
         setContent {

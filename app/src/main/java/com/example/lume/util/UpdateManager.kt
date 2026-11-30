@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,7 +22,11 @@ data class AppUpdateInfo(
 )
 
 object UpdateManager {
+    private const val TAG = "UpdateManager"
     private const val API_BASE_URL = "https://apps.mmabitec.uk/api/v3"
+    private const val LEGACY_UPDATE_CHANNEL_ID = "lume_updates_channel"
+    private const val UPDATE_CHANNEL_ID = "lume_updates_channel_v2"
+    private const val UPDATE_NOTIFICATION_ID = 2001
 
     fun cleanupPendingApks(context: Context) {
         try {
@@ -189,16 +195,23 @@ object UpdateManager {
                     android.Manifest.permission.POST_NOTIFICATIONS
                 ) != android.content.pm.PackageManager.PERMISSION_GRANTED
             ) {
+                Log.w(TAG, "POST_NOTIFICATIONS permission not granted; skipping update notification")
                 return
             }
         }
 
-        val channelId = "lume_updates_channel"
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            Log.w(TAG, "App notifications are disabled in system settings; skipping update notification")
+            return
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (notificationManager.getNotificationChannel(LEGACY_UPDATE_CHANNEL_ID) != null) {
+                notificationManager.deleteNotificationChannel(LEGACY_UPDATE_CHANNEL_ID)
+            }
             val channel = android.app.NotificationChannel(
-                channelId,
+                UPDATE_CHANNEL_ID,
                 "Actualizaciones",
                 android.app.NotificationManager.IMPORTANCE_HIGH
             ).apply {
@@ -216,7 +229,7 @@ object UpdateManager {
 
         val pendingIntent = android.app.PendingIntent.getActivity(
             context,
-            2001,
+            UPDATE_NOTIFICATION_ID,
             launchIntent,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
@@ -225,17 +238,24 @@ object UpdateManager {
             }
         )
 
-        val notification = androidx.core.app.NotificationCompat.Builder(context, channelId)
+        val notification = androidx.core.app.NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Nueva versión de Lume ($newVersion)")
             .setContentText("Toca aquí para ver detalles y descargar la actualización.")
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(androidx.core.app.NotificationCompat.DEFAULT_ALL)
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
             .build()
 
-        notificationManager.notify(1001, notification)
+        try {
+            notificationManager.notify(UPDATE_NOTIFICATION_ID, notification)
+            Log.d(TAG, "Update notification posted for version $newVersion (id=$UPDATE_NOTIFICATION_ID)")
+        } catch (e: SecurityException) {
+            Log.e(TAG, "SecurityException posting update notification", e)
+        }
     }
 
     fun compareVersions(v1: String, v2: String): Int {
