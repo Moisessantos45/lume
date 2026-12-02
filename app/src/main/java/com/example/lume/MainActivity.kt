@@ -161,6 +161,7 @@ class PlayerViewModel : ViewModel() {
     private var pendingStatsTrackUri: String? = null
     private var pendingStatsMs: Long = 0L
     private var progressTickCount = 0
+    private var playbackPrefsLoaded = false
     private var repository: MusicRepository? = null
     private val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val debouncer = Debouncer()
@@ -390,6 +391,21 @@ class PlayerViewModel : ViewModel() {
         }
         
         withContext(Dispatchers.Main) {
+            if (!playbackPrefsLoaded) {
+                val prefs = context.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                val savedRepeat = prefs.getString("repeat_mode", null)
+                repeatMode = savedRepeat?.let { name ->
+                    try {
+                        RepeatMode.valueOf(name)
+                    } catch (_: IllegalArgumentException) {
+                        RepeatMode.OFF
+                    }
+                } ?: RepeatMode.OFF
+                isShuffleEnabled = prefs.getBoolean("shuffle_enabled", false)
+                isInfiniteRadioEnabled = prefs.getBoolean("infinite_radio_enabled", false)
+                crossfadeSeconds = prefs.getInt("crossfade_seconds", 0)
+                playbackPrefsLoaded = true
+            }
             player.removeListener(playerListener)
             player.addListener(playerListener)
             player.repeatMode = when (repeatMode) {
@@ -458,8 +474,23 @@ class PlayerViewModel : ViewModel() {
                 playbackQueue.addAll(loadedTracks)
 
                 val prefs = context.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                val savedRepeat = prefs.getString("repeat_mode", null)
+                repeatMode = savedRepeat?.let { name ->
+                    try {
+                        RepeatMode.valueOf(name)
+                    } catch (_: IllegalArgumentException) {
+                        RepeatMode.OFF
+                    }
+                } ?: RepeatMode.OFF
+                isShuffleEnabled = prefs.getBoolean("shuffle_enabled", false)
                 isInfiniteRadioEnabled = prefs.getBoolean("infinite_radio_enabled", false)
                 crossfadeSeconds = prefs.getInt("crossfade_seconds", 0)
+                playbackPrefsLoaded = true
+                exoPlayer?.repeatMode = when (repeatMode) {
+                    RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                    RepeatMode.ALL -> Player.REPEAT_MODE_OFF
+                    RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                }
                 val lastUri = prefs.getString("last_track_uri", null)
                 val lastPos = prefs.getLong("last_track_position", 0L)
                 if (lastUri != null) {
@@ -1128,6 +1159,10 @@ class PlayerViewModel : ViewModel() {
 
     fun toggleShuffle() {
         isShuffleEnabled = !isShuffleEnabled
+        appContext?.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean("shuffle_enabled", isShuffleEnabled)
+            ?.apply()
         prepareNextGaplessTrack()
     }
 
@@ -1137,6 +1172,10 @@ class PlayerViewModel : ViewModel() {
             RepeatMode.ALL -> RepeatMode.ONE
             RepeatMode.ONE -> RepeatMode.OFF
         }
+        appContext?.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString("repeat_mode", repeatMode.name)
+            ?.apply()
         exoPlayer?.repeatMode = when (repeatMode) {
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF
             RepeatMode.ALL -> Player.REPEAT_MODE_OFF
@@ -1809,12 +1848,13 @@ class PlayerViewModel : ViewModel() {
 class MainActivity : ComponentActivity() {
     companion object {
         private const val TAG = "MainActivity"
-        private const val UPDATE_CHECK_COOLDOWN_MS = 15 * 60 * 1000L
+        private const val UPDATE_PREFS_NAME = "lume_update_prefs"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_time_ms"
+        private const val UPDATE_CHECK_COOLDOWN_MS = 10 * 60 * 1000L
     }
 
     private val playerViewModel: PlayerViewModel by viewModels()
     private var updateCheckJob: kotlinx.coroutines.Job? = null
-    private var lastUpdateCheckElapsedMs: Long? = null
 
     private fun hasNotificationPermission(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -1830,7 +1870,7 @@ class MainActivity : ComponentActivity() {
             playerViewModel.initPlayer(applicationContext)
         }
         if (hasNotificationPermission()) {
-            checkAppUpdateAndNotify(force = false)
+            checkAppUpdateAndNotify()
         }
     }
 
@@ -1852,24 +1892,29 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
-            checkAppUpdateAndNotify(force = true)
+            checkAppUpdateAndNotify()
         } else {
             Log.w(TAG, "POST_NOTIFICATIONS permission denied; update notifications disabled")
         }
     }
 
-    private fun checkAppUpdateAndNotify(force: Boolean = false) {
+    private fun checkAppUpdateAndNotify() {
         if (updateCheckJob?.isActive == true) return
-        val now = SystemClock.elapsedRealtime()
-        val lastCheck = lastUpdateCheckElapsedMs
-        if (!force && lastCheck != null && (now - lastCheck) < UPDATE_CHECK_COOLDOWN_MS) {
+        val prefs = applicationContext.getSharedPreferences(UPDATE_PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val lastCheckMs = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+        val elapsedMs = now - lastCheckMs
+        if (lastCheckMs > 0L && elapsedMs in 0 until UPDATE_CHECK_COOLDOWN_MS) {
+            val remainingSec = (UPDATE_CHECK_COOLDOWN_MS - elapsedMs) / 1000L
+            Log.d(TAG, "Skipping update check; cooldown active (${remainingSec}s remaining)")
             return
         }
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, now).apply()
+
         updateCheckJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val updateResult = com.example.lume.util.UpdateManager.checkUpdate(applicationContext)
                 updateResult.onSuccess { updateInfo ->
-                    lastUpdateCheckElapsedMs = SystemClock.elapsedRealtime()
                     if (updateInfo != null) {
                         Log.d(TAG, "New app version found: ${updateInfo.remoteVersion}")
                         com.example.lume.util.UpdateManager.showUpdateNotification(
