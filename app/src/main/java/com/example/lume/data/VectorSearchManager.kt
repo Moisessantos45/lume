@@ -25,6 +25,32 @@ data class SimilarTrack(
     val percentage: Int
 )
 
+enum class RecommendationMode {
+    FOR_YOU,
+    DISCOVER,
+    THIS_WEEK
+}
+
+data class PersonalizedRecommendation(
+    val track: Track,
+    val score: Float,
+    val percentage: Int,
+    val matchedSeedTitle: String,
+    val matchedSeedArtist: String,
+    val playCount: Int,
+    val isNewDiscovery: Boolean
+)
+
+data class PersonalizedRecommendationResult(
+    val mode: RecommendationMode,
+    val items: List<PersonalizedRecommendation>,
+    val seedTracks: List<Track>,
+    val totalVectors: Int,
+    val hasListeningHistory: Boolean,
+    val usedFallbackHistory: Boolean,
+    val computeTimeMs: Long
+)
+
 data class VectorStats(
     val totalVectors: Int,
     val dimension: Int = 384,
@@ -828,6 +854,350 @@ object VectorSearchManager {
 
         selectedTracks.sortByDescending { it.percentage }
         selectedTracks
+    }
+
+    /**
+     * Genera recomendaciones personalizadas combinando los embeddings locales con el historial
+     * real de escucha (tiempo reproducido, conteo de reproducciones y favoritas).
+     *
+     * Usa un enfoque multi-semilla (en lugar de un solo vector promedio) para preservar todos
+     * los géneros/estilos que escucha el usuario sin diluirlos.
+     */
+    suspend fun generatePersonalizedRecommendations(
+        context: Context,
+        allTracks: List<Track>,
+        mode: RecommendationMode,
+        limit: Int = 30,
+        recentUris: List<String> = emptyList()
+    ): PersonalizedRecommendationResult = withContext(Dispatchers.Default) {
+        val startTime = System.currentTimeMillis()
+        ensureCacheLoaded(context)
+
+        val totalVectors = vectorCache.size
+        if (totalVectors == 0 || allTracks.isEmpty()) {
+            return@withContext PersonalizedRecommendationResult(
+                mode = mode,
+                items = emptyList(),
+                seedTracks = emptyList(),
+                totalVectors = totalVectors,
+                hasListeningHistory = false,
+                usedFallbackHistory = false,
+                computeTimeMs = System.currentTimeMillis() - startTime
+            )
+        }
+
+        val statsPrefs = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
+        fun parseLongMap(raw: String?): Map<String, Long> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return try {
+                val json = JSONObject(raw)
+                val map = HashMap<String, Long>(json.length())
+                json.keys().forEach { k -> map[k] = json.optLong(k, 0L) }
+                map
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+        fun parseIntMap(raw: String?): Map<String, Int> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return try {
+                val json = JSONObject(raw)
+                val map = HashMap<String, Int>(json.length())
+                json.keys().forEach { k -> map[k] = json.optInt(k, 0) }
+                map
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+
+        val cal = java.util.Calendar.getInstance()
+        val currentWeekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR).toString().padStart(2, '0')}"
+        val currentMonthKey = "${cal.get(java.util.Calendar.YEAR)}-${(cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
+
+        val playCounts = parseIntMap(statsPrefs.getString("song_play_counts", null))
+        val allTimes = parseLongMap(statsPrefs.getString("song_listening_times", null))
+        val weeklyTimes = if (statsPrefs.getString("current_week_key", null) == currentWeekKey) {
+            parseLongMap(statsPrefs.getString("song_listening_times_weekly", null))
+        } else {
+            emptyMap()
+        }
+        val monthlyTimes = if (statsPrefs.getString("current_month_key", null) == currentMonthKey) {
+            parseLongMap(statsPrefs.getString("song_listening_times_monthly", null))
+        } else {
+            emptyMap()
+        }
+
+        val trackVectors = HashMap<String, FloatArray>(allTracks.size)
+        for (track in allTracks) {
+            val vec = getVectorForTrack(track)
+            if (vec != null) {
+                trackVectors[track.uri] = vec
+            }
+        }
+        if (trackVectors.isEmpty()) {
+            return@withContext PersonalizedRecommendationResult(
+                mode = mode,
+                items = emptyList(),
+                seedTracks = emptyList(),
+                totalVectors = totalVectors,
+                hasListeningHistory = false,
+                usedFallbackHistory = false,
+                computeTimeMs = System.currentTimeMillis() - startTime
+            )
+        }
+
+        data class WeightedSeed(
+            val track: Track,
+            val vector: FloatArray,
+            val rawWeight: Double
+        )
+
+        var usedFallbackHistory = false
+        val primaryTimeMap: Map<String, Long> = when (mode) {
+            RecommendationMode.THIS_WEEK -> {
+                val hasWeekly = weeklyTimes.any { (uri, ms) -> ms > 0L && trackVectors.containsKey(uri) }
+                if (hasWeekly) {
+                    weeklyTimes
+                } else {
+                    usedFallbackHistory = true
+                    val hasMonthly = monthlyTimes.any { (uri, ms) -> ms > 0L && trackVectors.containsKey(uri) }
+                    if (hasMonthly) monthlyTimes else allTimes
+                }
+            }
+            RecommendationMode.FOR_YOU, RecommendationMode.DISCOVER -> allTimes
+        }
+
+        val rawSeeds = ArrayList<WeightedSeed>()
+        for (track in allTracks) {
+            val vec = trackVectors[track.uri] ?: continue
+            val listenedMs = primaryTimeMap[track.uri] ?: 0L
+            val allTimeMs = allTimes[track.uri] ?: 0L
+            val plays = playCounts[track.uri] ?: 0
+
+            val timeSeconds = listenedMs / 1000.0
+            var weight = 0.0
+            if (timeSeconds > 0.0) {
+                weight += kotlin.math.ln(1.0 + timeSeconds)
+            }
+            if (mode != RecommendationMode.THIS_WEEK || usedFallbackHistory) {
+                if (plays > 0) {
+                    weight += kotlin.math.ln(1.0 + plays.toDouble()) * 0.85
+                }
+                if (track.isFavorite) {
+                    weight += 2.2
+                }
+            } else if (listenedMs > 0L && track.isFavorite) {
+                weight += 0.9
+            } else if (listenedMs == 0L && allTimeMs == 0L && plays == 0) {
+                weight = 0.0
+            }
+
+            if (weight > 0.0) {
+                rawSeeds.add(WeightedSeed(track = track, vector = vec, rawWeight = weight))
+            }
+        }
+
+        // Si el usuario tiene favoritas pero aún no reproduce suficiente historial
+        if (rawSeeds.isEmpty()) {
+            for (track in allTracks) {
+                val vec = trackVectors[track.uri] ?: continue
+                if (track.isFavorite) {
+                    rawSeeds.add(WeightedSeed(track = track, vector = vec, rawWeight = 2.0))
+                }
+            }
+        }
+
+        if (rawSeeds.isEmpty()) {
+            return@withContext PersonalizedRecommendationResult(
+                mode = mode,
+                items = emptyList(),
+                seedTracks = emptyList(),
+                totalVectors = totalVectors,
+                hasListeningHistory = false,
+                usedFallbackHistory = usedFallbackHistory,
+                computeTimeMs = System.currentTimeMillis() - startTime
+            )
+        }
+
+        rawSeeds.sortByDescending { it.rawWeight }
+
+        // Seleccionar hasta 15 semillas diversas (máximo 3 por artista para cubrir todos los gustos)
+        val selectedSeeds = ArrayList<WeightedSeed>(15)
+        val seedArtistCounts = HashMap<String, Int>()
+        for (seed in rawSeeds) {
+            if (selectedSeeds.size >= 15) break
+            val artistKey = seed.track.artist.trim().lowercase()
+            val count = seedArtistCounts[artistKey] ?: 0
+            if (count < 3) {
+                selectedSeeds.add(seed)
+                seedArtistCounts[artistKey] = count + 1
+            }
+        }
+        if (selectedSeeds.size < 5) {
+            val selectedSeedUris = selectedSeeds.map { it.track.uri }.toHashSet()
+            for (seed in rawSeeds) {
+                if (selectedSeeds.size >= 10) break
+                if (seed.track.uri !in selectedSeedUris) {
+                    selectedSeeds.add(seed)
+                    selectedSeedUris.add(seed.track.uri)
+                }
+            }
+        }
+
+        val maxWeight = selectedSeeds.first().rawWeight.coerceAtLeast(1.0)
+        val normalizedWeights = FloatArray(selectedSeeds.size) { idx ->
+            (0.35 + 0.65 * (selectedSeeds[idx].rawWeight / maxWeight)).toFloat()
+        }
+        val seedUris = selectedSeeds.map { it.track.uri }.toHashSet()
+
+        // Penalización suave para canciones reproducidas muy recientemente en la sesión
+        val recencyPenalty = HashMap<String, Float>()
+        val recentReversed = recentUris.asReversed()
+        for (i in recentReversed.indices) {
+            val penalty = (0.07f * kotlin.math.exp(-0.35f * i)).toFloat().coerceAtLeast(0.01f)
+            recencyPenalty[recentReversed[i]] = penalty
+        }
+
+        val strictUnplayedCount = if (mode == RecommendationMode.DISCOVER) {
+            allTracks.count {
+                trackVectors.containsKey(it.uri) &&
+                    it.uri !in seedUris &&
+                    (playCounts[it.uri] ?: 0) == 0 &&
+                    (allTimes[it.uri] ?: 0L) < 15_000L
+            }
+        } else {
+            0
+        }
+
+        class ScoredCandidate(
+            val track: Track,
+            val rawBestSim: Float,
+            val adjustedScore: Float,
+            val percentage: Int,
+            val matchedSeed: Track,
+            val playCount: Int,
+            val isNewDiscovery: Boolean
+        )
+
+        val candidates = ArrayList<ScoredCandidate>(allTracks.size)
+        for (track in allTracks) {
+            if (track.uri in seedUris) continue
+            val candidateVec = trackVectors[track.uri] ?: continue
+            val plays = playCounts[track.uri] ?: 0
+            val listenedMs = allTimes[track.uri] ?: 0L
+            val isUnheard = plays == 0 && listenedMs < 15_000L
+
+            if (mode == RecommendationMode.DISCOVER) {
+                val allowed = if (strictUnplayedCount >= 10) {
+                    isUnheard
+                } else {
+                    plays <= 1 && listenedMs < 120_000L
+                }
+                if (!allowed) continue
+            }
+
+            var bestWeighted = -1f
+            var secondWeighted = -1f
+            var bestRawSim = -1f
+            var bestSeedTrack = selectedSeeds[0].track
+
+            for (i in selectedSeeds.indices) {
+                val sim = cosineSimilarity(candidateVec, selectedSeeds[i].vector)
+                val weighted = sim * (0.75f + 0.25f * normalizedWeights[i])
+                if (weighted > bestWeighted) {
+                    secondWeighted = bestWeighted
+                    bestWeighted = weighted
+                    bestRawSim = sim
+                    bestSeedTrack = selectedSeeds[i].track
+                } else if (weighted > secondWeighted) {
+                    secondWeighted = weighted
+                }
+            }
+
+            if (bestRawSim <= 0f) continue
+
+            val combined = if (secondWeighted > 0f) {
+                0.72f * bestWeighted + 0.28f * secondWeighted
+            } else {
+                bestWeighted
+            }
+
+            val freshnessBoost = if (mode == RecommendationMode.FOR_YOU && isUnheard) 0.03f else 0f
+            val penalty = recencyPenalty[track.uri] ?: 0f
+            val adjusted = (combined + freshnessBoost - penalty).coerceAtLeast(0f)
+            val percentage = (bestRawSim.coerceIn(0f, 1f) * 100f).roundToInt()
+
+            candidates.add(
+                ScoredCandidate(
+                    track = track,
+                    rawBestSim = bestRawSim,
+                    adjustedScore = adjusted,
+                    percentage = percentage,
+                    matchedSeed = bestSeedTrack,
+                    playCount = plays,
+                    isNewDiscovery = isUnheard
+                )
+            )
+        }
+
+        candidates.sortByDescending { it.adjustedScore }
+
+        val maxPerArtist = if (mode == RecommendationMode.DISCOVER) 2 else 3
+        val resultList = ArrayList<PersonalizedRecommendation>(limit)
+        val pickedUris = HashSet<String>()
+        val artistCounts = HashMap<String, Int>()
+
+        for (item in candidates) {
+            if (resultList.size >= limit) break
+            val artistKey = item.track.artist.trim().lowercase()
+            val count = artistCounts[artistKey] ?: 0
+            if (count < maxPerArtist) {
+                resultList.add(
+                    PersonalizedRecommendation(
+                        track = item.track,
+                        score = item.rawBestSim,
+                        percentage = item.percentage,
+                        matchedSeedTitle = item.matchedSeed.title,
+                        matchedSeedArtist = item.matchedSeed.artist,
+                        playCount = item.playCount,
+                        isNewDiscovery = item.isNewDiscovery
+                    )
+                )
+                pickedUris.add(item.track.uri)
+                artistCounts[artistKey] = count + 1
+            }
+        }
+
+        // Si faltan elementos para completar el límite, rellenar sin restricción de artista
+        if (resultList.size < limit) {
+            for (item in candidates) {
+                if (resultList.size >= limit) break
+                if (item.track.uri !in pickedUris) {
+                    resultList.add(
+                        PersonalizedRecommendation(
+                            track = item.track,
+                            score = item.rawBestSim,
+                            percentage = item.percentage,
+                            matchedSeedTitle = item.matchedSeed.title,
+                            matchedSeedArtist = item.matchedSeed.artist,
+                            playCount = item.playCount,
+                            isNewDiscovery = item.isNewDiscovery
+                        )
+                    )
+                    pickedUris.add(item.track.uri)
+                }
+            }
+        }
+
+        PersonalizedRecommendationResult(
+            mode = mode,
+            items = resultList,
+            seedTracks = selectedSeeds.map { it.track },
+            totalVectors = totalVectors,
+            hasListeningHistory = true,
+            usedFallbackHistory = usedFallbackHistory,
+            computeTimeMs = System.currentTimeMillis() - startTime
+        )
     }
 
     /**

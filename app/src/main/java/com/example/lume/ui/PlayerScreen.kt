@@ -1740,7 +1740,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 },
                 onNavigateToRecommendations = {
                     showSimilarSongs = false
-                    viewModel.selectedMainTab = "Recommendations"
+                    viewModel.selectedMainTab = "Analyze"
                     navigator.pop()
                 },
                 onDismiss = { showSimilarSongs = false }
@@ -1965,7 +1965,7 @@ private fun SimilarTracksSheet(
                                         modifier = Modifier.clickable { onNavigateToRecommendations() }
                                     ) {
                                         Text(
-                                            text = "Ir a Recommendations",
+                                            text = "Ir a Analyze",
                                             color = Color.Black,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,

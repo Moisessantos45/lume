@@ -1255,6 +1255,17 @@ class PlayerViewModel : ViewModel() {
         }
     }
 
+    suspend fun flushListeningStatsNow() {
+        val uri = pendingStatsTrackUri ?: return
+        val deltaMs = pendingStatsMs
+        if (deltaMs <= 0L) return
+        pendingStatsMs = 0L
+        val ctx = appContext ?: return
+        withContext(Dispatchers.IO) {
+            writeListeningStatsDelta(ctx, uri, deltaMs)
+        }
+    }
+
     private fun flushPendingListeningStats(force: Boolean) {
         val uri = pendingStatsTrackUri ?: return
         val deltaMs = pendingStatsMs
@@ -1262,44 +1273,48 @@ class PlayerViewModel : ViewModel() {
         pendingStatsMs = 0L
         val ctx = appContext ?: return
         scope.launch {
-            try {
-                val statsPrefs = ctx.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
-                val totalTime = statsPrefs.getLong("total_listening_time_ms", 0L) + deltaMs
-                val rawSongTimes = statsPrefs.getString("song_listening_times", null)
-                val songTimesJson = if (rawSongTimes != null) org.json.JSONObject(rawSongTimes) else org.json.JSONObject()
-                songTimesJson.put(uri, songTimesJson.optLong(uri, 0L) + deltaMs)
+            writeListeningStatsDelta(ctx, uri, deltaMs)
+        }
+    }
 
-                val cal = java.util.Calendar.getInstance()
-                val weekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR).toString().padStart(2, '0')}"
-                val monthKey = "${cal.get(java.util.Calendar.YEAR)}-${(cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
+    private fun writeListeningStatsDelta(ctx: Context, uri: String, deltaMs: Long) {
+        try {
+            val statsPrefs = ctx.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
+            val totalTime = statsPrefs.getLong("total_listening_time_ms", 0L) + deltaMs
+            val rawSongTimes = statsPrefs.getString("song_listening_times", null)
+            val songTimesJson = if (rawSongTimes != null) org.json.JSONObject(rawSongTimes) else org.json.JSONObject()
+            songTimesJson.put(uri, songTimesJson.optLong(uri, 0L) + deltaMs)
 
-                val storedWeekKey = statsPrefs.getString("current_week_key", null)
-                val rawWeeklySongTimes = if (storedWeekKey == weekKey) statsPrefs.getString("song_listening_times_weekly", null) else null
-                val weeklySongTimesJson = if (rawWeeklySongTimes != null) org.json.JSONObject(rawWeeklySongTimes) else org.json.JSONObject()
-                weeklySongTimesJson.put(uri, weeklySongTimesJson.optLong(uri, 0L) + deltaMs)
+            val cal = java.util.Calendar.getInstance()
+            val weekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR).toString().padStart(2, '0')}"
+            val monthKey = "${cal.get(java.util.Calendar.YEAR)}-${(cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
 
-                val storedMonthKey = statsPrefs.getString("current_month_key", null)
-                val rawMonthlySongTimes = if (storedMonthKey == monthKey) statsPrefs.getString("song_listening_times_monthly", null) else null
-                val monthlySongTimesJson = if (rawMonthlySongTimes != null) org.json.JSONObject(rawMonthlySongTimes) else org.json.JSONObject()
-                monthlySongTimesJson.put(uri, monthlySongTimesJson.optLong(uri, 0L) + deltaMs)
+            val storedWeekKey = statsPrefs.getString("current_week_key", null)
+            val rawWeeklySongTimes = if (storedWeekKey == weekKey) statsPrefs.getString("song_listening_times_weekly", null) else null
+            val weeklySongTimesJson = if (rawWeeklySongTimes != null) org.json.JSONObject(rawWeeklySongTimes) else org.json.JSONObject()
+            weeklySongTimesJson.put(uri, weeklySongTimesJson.optLong(uri, 0L) + deltaMs)
 
-                val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
-                val rawHourTimes = statsPrefs.getString("hour_listening_times", null)
-                val hourTimesJson = if (rawHourTimes != null) org.json.JSONObject(rawHourTimes) else org.json.JSONObject()
-                hourTimesJson.put(hour.toString(), hourTimesJson.optLong(hour.toString(), 0L) + deltaMs)
+            val storedMonthKey = statsPrefs.getString("current_month_key", null)
+            val rawMonthlySongTimes = if (storedMonthKey == monthKey) statsPrefs.getString("song_listening_times_monthly", null) else null
+            val monthlySongTimesJson = if (rawMonthlySongTimes != null) org.json.JSONObject(rawMonthlySongTimes) else org.json.JSONObject()
+            monthlySongTimesJson.put(uri, monthlySongTimesJson.optLong(uri, 0L) + deltaMs)
 
-                statsPrefs.edit()
-                    .putLong("total_listening_time_ms", totalTime)
-                    .putString("song_listening_times", songTimesJson.toString())
-                    .putString("song_listening_times_weekly", weeklySongTimesJson.toString())
-                    .putString("current_week_key", weekKey)
-                    .putString("song_listening_times_monthly", monthlySongTimesJson.toString())
-                    .putString("current_month_key", monthKey)
-                    .putString("hour_listening_times", hourTimesJson.toString())
-                    .apply()
-            } catch (e: Exception) {
-                Log.w("PlayerViewModel", "Failed to flush listening stats", e)
-            }
+            val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+            val rawHourTimes = statsPrefs.getString("hour_listening_times", null)
+            val hourTimesJson = if (rawHourTimes != null) org.json.JSONObject(rawHourTimes) else org.json.JSONObject()
+            hourTimesJson.put(hour.toString(), hourTimesJson.optLong(hour.toString(), 0L) + deltaMs)
+
+            statsPrefs.edit()
+                .putLong("total_listening_time_ms", totalTime)
+                .putString("song_listening_times", songTimesJson.toString())
+                .putString("song_listening_times_weekly", weeklySongTimesJson.toString())
+                .putString("current_week_key", weekKey)
+                .putString("song_listening_times_monthly", monthlySongTimesJson.toString())
+                .putString("current_month_key", monthKey)
+                .putString("hour_listening_times", hourTimesJson.toString())
+                .apply()
+        } catch (e: Exception) {
+            Log.w("PlayerViewModel", "Failed to flush listening stats", e)
         }
     }
 

@@ -82,7 +82,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
         when { h < 12 -> "Lume"; h < 18 -> "Lume"; else -> "Lume" }
     }
 
-    val chips = listOf("All Songs", "Last", "Favorites", "Playlists", "Recommendations", "Stats", "About")
+    val chips = listOf("All Songs", "Last", "Favorites", "Playlists", "Recommendations", "Stats", "Analyze", "About")
     var selectedChip by remember { mutableStateOf("All Songs") }
     var playlistSubCategory by remember { mutableStateOf("Playlists") }
     var selectedArtist by remember { mutableStateOf<String?>(null) }
@@ -907,7 +907,15 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         emptyMessage = "No se encontraron canciones"
                     )
                 }
-                state.chip == "Vectors" || state.chip == "Recommendations" || state.chip == "Recomendaciones" -> {
+                state.chip == "Recommendations" || state.chip == "Recomendaciones" -> {
+                    RecommendationsScreen(
+                        viewModel = viewModel,
+                        navigator = navigator,
+                        onNavigateToAnalyze = { selectedChip = "Analyze" },
+                        onNavigateToLibrary = { selectedChip = "All Songs" }
+                    )
+                }
+                state.chip == "Analyze" || state.chip == "Vectors" -> {
                     VectorScreen(viewModel = viewModel)
                 }
                 state.chip == "Stats" -> {
