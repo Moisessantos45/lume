@@ -1955,13 +1955,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val navigator = remember { CustomNavigator() }
-            val LumeBg = Color(0xFFF5F0E8)
-            val LumeAccent = Color(0xFFC9A227)
-            val LumeCard = Color(0xFFEDE8DC)
-            val LumeText = Color(0xFF1A1A1A)
+            val LumeBg = Color(0xFF141113)
+            val LumeAccent = Color(0xFFE27D60)
+            val LumeCard = Color(0xFF221A1E)
+            val LumeText = Color(0xFFFBF8F5)
 
             MaterialTheme(
-                colorScheme = lightColorScheme(
+                colorScheme = darkColorScheme(
                     background = LumeBg,
                     surface = LumeCard,
                     primary = LumeAccent,
