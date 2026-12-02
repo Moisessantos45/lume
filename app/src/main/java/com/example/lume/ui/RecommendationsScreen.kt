@@ -23,15 +23,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.example.lume.CustomNavigator
 import com.example.lume.PlayerViewModel
 import com.example.lume.R
@@ -51,47 +48,21 @@ private val RecTextSub = Color(0xCCDDD2C8)
 fun RecommendationsScreen(
     viewModel: PlayerViewModel,
     navigator: CustomNavigator,
+    tabRefreshKey: Int = 0,
     onNavigateToAnalyze: () -> Unit,
     onNavigateToLibrary: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
 
     var selectedMode by remember { mutableStateOf(RecommendationMode.FOR_YOU) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var wasOnPlayer by remember { mutableStateOf(navigator.currentScreen == Screen.Player) }
     var isLoading by remember { mutableStateOf(true) }
     var result by remember { mutableStateOf<PersonalizedRecommendationResult?>(null) }
 
     val activeTrackUri = viewModel.playbackQueue.getOrNull(viewModel.currentTrackIndex)?.uri
 
-    // Recalcular al volver desde PlayerScreen hacia esta pestaña
-    LaunchedEffect(navigator.currentScreen) {
-        val isOnPlayer = navigator.currentScreen == Screen.Player
-        if (wasOnPlayer && !isOnPlayer) {
-            refreshTrigger++
-        }
-        wasOnPlayer = isOnPlayer
-    }
-
-    // Recalcular si la app vuelve desde segundo plano estando en esta pestaña
-    DisposableEffect(lifecycleOwner) {
-        var hasSeenFirstResume = false
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (hasSeenFirstResume) {
-                    refreshTrigger++
-                } else {
-                    hasSeenFirstResume = true
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // Recalcular SIEMPRE al entrar a la pestaña, al cambiar de filtro o al refrescar
-    LaunchedEffect(selectedMode, refreshTrigger, viewModel.playlist.size) {
+    // Recalcular solo al tocar/entrar a la pestaña, cambiar de filtro o pulsar actualizar
+    LaunchedEffect(selectedMode, refreshTrigger, tabRefreshKey, viewModel.playlist.size) {
         isLoading = true
         viewModel.flushListeningStatsNow()
         val tracksSnapshot = viewModel.playlist.toList()

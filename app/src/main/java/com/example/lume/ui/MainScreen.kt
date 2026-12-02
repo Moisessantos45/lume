@@ -84,6 +84,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
 
     val chips = listOf("All Songs", "Last", "Favorites", "Playlists", "Recommendations", "Stats", "Analyze", "About")
     var selectedChip by remember { mutableStateOf("All Songs") }
+    var recommendationsTabTapCount by remember { mutableIntStateOf(0) }
     var playlistSubCategory by remember { mutableStateOf("Playlists") }
     var selectedArtist by remember { mutableStateOf<String?>(null) }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
@@ -305,6 +306,9 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         color = chipBgColor,
                         border = if (!isSelected) BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)) else null,
                         modifier = Modifier.clickable {
+                            if (label == "Recommendations") {
+                                recommendationsTabTapCount++
+                            }
                             selectedChip = label
                             selectedArtist = null
                             selectedAlbum = null
@@ -911,6 +915,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                     RecommendationsScreen(
                         viewModel = viewModel,
                         navigator = navigator,
+                        tabRefreshKey = recommendationsTabTapCount,
                         onNavigateToAnalyze = { selectedChip = "Analyze" },
                         onNavigateToLibrary = { selectedChip = "All Songs" }
                     )
