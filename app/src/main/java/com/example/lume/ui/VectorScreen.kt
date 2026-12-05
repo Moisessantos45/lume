@@ -69,7 +69,10 @@ enum class ApiSendScope {
 }
 
 @Composable
-fun VectorScreen(viewModel: PlayerViewModel) {
+fun VectorScreen(
+    viewModel: PlayerViewModel,
+    isSettledOnTab: Boolean = true
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -95,9 +98,11 @@ fun VectorScreen(viewModel: PlayerViewModel) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        refreshStats()
-        isApiOnline = VectorSearchManager.checkApiHealth()
+    LaunchedEffect(isSettledOnTab) {
+        if (isSettledOnTab && stats == null) {
+            refreshStats()
+            isApiOnline = VectorSearchManager.checkApiHealth()
+        }
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(

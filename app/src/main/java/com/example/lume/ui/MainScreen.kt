@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -25,7 +26,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.BorderStroke
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,7 +87,10 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     }
 
     val chips = listOf("All Songs", "Last", "Favorites", "Playlists", "Recommendations", "Stats", "Analyze", "About")
-    var selectedChip by remember { mutableStateOf("All Songs") }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { chips.size })
+    val chipsRowState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val selectedChip = chips[pagerState.currentPage]
     var recommendationsTabTapCount by remember { mutableIntStateOf(0) }
     var playlistSubCategory by remember { mutableStateOf("Playlists") }
     var selectedArtist by remember { mutableStateOf<String?>(null) }
@@ -100,6 +107,38 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     val debouncer = rememberDebouncer()
 
     val activeTrackUri = viewModel.playbackQueue.getOrNull(viewModel.currentTrackIndex)?.uri
+    val isInSubView = isSearchActive ||
+        selectedArtist != null ||
+        selectedAlbum != null ||
+        selectedPlaylistId != null ||
+        selectedSmartPlaylist != null
+
+    fun selectTab(tabName: String, animate: Boolean = true) {
+        val normalized = when (tabName) {
+            "Recomendaciones" -> "Recommendations"
+            "Vectors" -> "Analyze"
+            else -> tabName
+        }
+        val targetIdx = chips.indexOf(normalized).takeIf { it >= 0 } ?: 0
+        selectedArtist = null
+        selectedAlbum = null
+        selectedPlaylistId = null
+        selectedSmartPlaylist = null
+        isSearchActive = false
+        if (normalized == "Recommendations" && pagerState.currentPage == targetIdx) {
+            recommendationsTabTapCount++
+        }
+        coroutineScope.launch {
+            if (animate) {
+                pagerState.animateScrollToPage(
+                    page = targetIdx,
+                    animationSpec = tween(durationMillis = 260)
+                )
+            } else {
+                pagerState.scrollToPage(targetIdx)
+            }
+        }
+    }
 
     LaunchedEffect(selectedPlaylistId) {
         if (selectedPlaylistId != null) {
@@ -109,14 +148,26 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
 
     LaunchedEffect(viewModel.selectedMainTab) {
         viewModel.selectedMainTab?.let { tab ->
-            selectedChip = tab
+            selectTab(tab, animate = false)
             viewModel.selectedMainTab = null
         }
     }
 
-    LaunchedEffect(selectedChip) {
-        if (selectedChip == "Last" && viewModel.recentTracks.isEmpty()) {
-            viewModel.refreshRecentTracks()
+    LaunchedEffect(pagerState.currentPage) {
+        val targetChipIdx = (pagerState.currentPage - 1).coerceAtLeast(0)
+        chipsRowState.animateScrollToItem(targetChipIdx)
+    }
+
+    LaunchedEffect(pagerState.settledPage) {
+        when (chips[pagerState.settledPage]) {
+            "Last" -> {
+                if (viewModel.recentTracks.isEmpty()) {
+                    viewModel.refreshRecentTracks()
+                }
+            }
+            "Recommendations" -> {
+                recommendationsTabTapCount++
+            }
         }
     }
 
@@ -284,8 +335,9 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
             }
         }
 
-        if (selectedArtist == null && selectedAlbum == null && selectedPlaylistId == null && !isSearchActive) {
+        if (!isInSubView) {
             LazyRow(
+                state = chipsRowState,
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -305,16 +357,7 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         shape = RoundedCornerShape(20.dp),
                         color = chipBgColor,
                         border = if (!isSelected) BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)) else null,
-                        modifier = Modifier.clickable {
-                            if (label == "Recommendations") {
-                                recommendationsTabTapCount++
-                            }
-                            selectedChip = label
-                            selectedArtist = null
-                            selectedAlbum = null
-                            selectedPlaylistId = null
-                            isSearchActive = false
-                        }
+                        modifier = Modifier.clickable { selectTab(label) }
                     ) {
                         Text(
                             text = label,
@@ -328,144 +371,56 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
             }
         }
 
-        val screenState = ScreenState(
-            chip = if (isSearchActive) "Search" else selectedChip,
-            artist = selectedArtist,
-            album = selectedAlbum,
-            playlistId = selectedPlaylistId,
-            smartPlaylist = selectedSmartPlaylist
-        )
-
-        AnimatedContent(
-            targetState = screenState,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(150)).togetherWith(
-                    fadeOut(animationSpec = tween(100))
-                )
-            },
-            contentKey = { "${it.chip}|${it.artist}|${it.album}|${it.playlistId}|${it.smartPlaylist}" },
-            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
-            label = "library_content_transition"
-        ) { state ->
-            when {
-                state.smartPlaylist != null -> {
-                    val smartTracks = viewModel.getSmartPlaylistTracks(state.smartPlaylist, context)
-                    val stateList = rememberLazyListState()
-                    TrackListWithFastScroll(
-                        tracks = smartTracks,
-                        listState = stateList,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, smartTracks)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        emptyMessage = "No se encontraron canciones para esta lista inteligente"
-                    )
-                }
-                state.playlistId != null -> {
-                    val tracks = viewModel.selectedPlaylistTracks
-                    val stateList = rememberLazyListState()
-                    TrackListWithFastScroll(
-                        tracks = tracks,
-                        listState = stateList,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, tracks)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        onDeleteClick = { track ->
-                            viewModel.removeTrackFromPlaylist(context, state.playlistId, track.uri)
-                        },
-                        emptyMessage = "Sin canciones en la lista"
-                    )
-                }
-                state.artist != null -> {
-                    val filtered = viewModel.playlist.filter { it.artist == state.artist }
-                    val stateList = rememberLazyListState()
-                    TrackListWithFastScroll(
-                        tracks = filtered,
-                        listState = stateList,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, filtered)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        keySelector = { it.title }
-                    )
-                }
-                state.album != null -> {
-                    val filtered = viewModel.playlist.filter { it.album == state.album }
-                    val stateList = rememberLazyListState()
-                    TrackListWithFastScroll(
-                        tracks = filtered,
-                        listState = stateList,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, filtered)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        keySelector = { it.title }
-                    )
-                }
-                state.chip == "Last" -> {
-                    val stateList = rememberLazyListState()
-                    TrackListWithFastScroll(
-                        tracks = viewModel.recentTracks,
-                        listState = stateList,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, viewModel.recentTracks)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        emptyMessage = "No hay canciones agregadas recientemente",
-                        showFastScroll = false
-                    )
-                }
-                state.chip == "Favorites" -> {
-                    val filtered = viewModel.playlist.filter { it.isFavorite }
-                    val stateList = rememberLazyListState()
-                    TrackListWithFastScroll(
-                        tracks = filtered,
-                        listState = stateList,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, filtered)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        emptyMessage = "No favorites yet"
-                    )
-                }
-                state.chip == "Playlists" -> {
+        Box(
+            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 0,
+                userScrollEnabled = !isInSubView,
+                key = { chips[it] },
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                when (chips[page]) {
+                    "Last" -> {
+                        val stateList = rememberLazyListState()
+                        TrackListWithFastScroll(
+                            tracks = viewModel.recentTracks,
+                            listState = stateList,
+                            activeTrackUri = activeTrackUri,
+                            accent = Accent,
+                            textPrimary = TextPrimary,
+                            textSub = TextSub,
+                            debouncer = debouncer,
+                            onTrackSelect = { track ->
+                                viewModel.playTrack(track, viewModel.recentTracks)
+                                navigator.pushFade(Screen.Player)
+                            },
+                            onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                            emptyMessage = "No hay canciones agregadas recientemente",
+                            showFastScroll = false
+                        )
+                    }
+                    "Favorites" -> {
+                        val filtered = viewModel.playlist.filter { it.isFavorite }
+                        val stateList = rememberLazyListState()
+                        TrackListWithFastScroll(
+                            tracks = filtered,
+                            listState = stateList,
+                            activeTrackUri = activeTrackUri,
+                            accent = Accent,
+                            textPrimary = TextPrimary,
+                            textSub = TextSub,
+                            debouncer = debouncer,
+                            onTrackSelect = { track ->
+                                viewModel.playTrack(track, filtered)
+                                navigator.pushFade(Screen.Player)
+                            },
+                            onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                            emptyMessage = "No favorites yet"
+                        )
+                    }
+                    "Playlists" -> {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Row(
                             modifier = Modifier
@@ -883,68 +838,185 @@ fun MainScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         }
                     }
                 }
-                state.chip == "Search" -> {
-                    val query = TextSanitizer.sanitize(searchQuery).lowercase()
-                    val filtered = if (query.isEmpty()) {
-                        viewModel.playlist
-                    } else {
-                        viewModel.playlist.filter { track ->
-                            track.title.lowercase().contains(query) ||
-                                    track.artist.lowercase().contains(query) ||
-                                    track.album.lowercase().contains(query)
+                    "Recommendations" -> {
+                        RecommendationsScreen(
+                            viewModel = viewModel,
+                            navigator = navigator,
+                            tabRefreshKey = recommendationsTabTapCount,
+                            isSettledOnTab = pagerState.settledPage == page,
+                            onNavigateToAnalyze = { selectTab("Analyze") },
+                            onNavigateToLibrary = { selectTab("All Songs") }
+                        )
+                    }
+                    "Analyze" -> {
+                        VectorScreen(
+                            viewModel = viewModel,
+                            isSettledOnTab = pagerState.settledPage == page
+                        )
+                    }
+                    "Stats" -> {
+                        StatsScreen(viewModel = viewModel)
+                    }
+                    "About" -> {
+                        AboutScreen()
+                    }
+                    else -> {
+                        TrackListWithFastScroll(
+                            tracks = viewModel.playlist,
+                            listState = listState,
+                            activeTrackUri = activeTrackUri,
+                            accent = Accent,
+                            textPrimary = TextPrimary,
+                            textSub = TextSub,
+                            debouncer = debouncer,
+                            onTrackSelect = { track ->
+                                viewModel.playTrack(track, viewModel.playlist)
+                                navigator.pushFade(Screen.Player)
+                            },
+                            onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                            emptyMessage = "No tracks in library"
+                        )
+                    }
+                }
+            }
+
+            val subViewState = ScreenState(
+                chip = if (isSearchActive) "Search" else "",
+                artist = selectedArtist,
+                album = selectedAlbum,
+                playlistId = selectedPlaylistId,
+                smartPlaylist = selectedSmartPlaylist
+            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isInSubView,
+                enter = fadeIn(animationSpec = tween(150)),
+                exit = fadeOut(animationSpec = tween(120)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Bg)
+                ) {
+                    AnimatedContent(
+                        targetState = subViewState,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(150)).togetherWith(
+                                fadeOut(animationSpec = tween(100))
+                            )
+                        },
+                        contentKey = { "${it.chip}|${it.artist}|${it.album}|${it.playlistId}|${it.smartPlaylist}" },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "subview_content_transition"
+                    ) { state ->
+                        when {
+                            state.chip == "Search" -> {
+                                val query = TextSanitizer.sanitize(searchQuery).lowercase()
+                                val filtered = if (query.isEmpty()) {
+                                    viewModel.playlist
+                                } else {
+                                    viewModel.playlist.filter { track ->
+                                        track.title.lowercase().contains(query) ||
+                                            track.artist.lowercase().contains(query) ||
+                                            track.album.lowercase().contains(query)
+                                    }
+                                }
+                                val stateList = rememberLazyListState()
+                                TrackListWithFastScroll(
+                                    tracks = filtered,
+                                    listState = stateList,
+                                    activeTrackUri = activeTrackUri,
+                                    accent = Accent,
+                                    textPrimary = TextPrimary,
+                                    textSub = TextSub,
+                                    debouncer = debouncer,
+                                    onTrackSelect = { track ->
+                                        viewModel.playTrack(track, filtered)
+                                        navigator.pushFade(Screen.Player)
+                                    },
+                                    onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                                    emptyMessage = "No se encontraron canciones"
+                                )
+                            }
+                            state.smartPlaylist != null -> {
+                                val smartTracks = viewModel.getSmartPlaylistTracks(state.smartPlaylist, context)
+                                val stateList = rememberLazyListState()
+                                TrackListWithFastScroll(
+                                    tracks = smartTracks,
+                                    listState = stateList,
+                                    activeTrackUri = activeTrackUri,
+                                    accent = Accent,
+                                    textPrimary = TextPrimary,
+                                    textSub = TextSub,
+                                    debouncer = debouncer,
+                                    onTrackSelect = { track ->
+                                        viewModel.playTrack(track, smartTracks)
+                                        navigator.pushFade(Screen.Player)
+                                    },
+                                    onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                                    emptyMessage = "No se encontraron canciones para esta lista inteligente"
+                                )
+                            }
+                            state.playlistId != null -> {
+                                val tracks = viewModel.selectedPlaylistTracks
+                                val stateList = rememberLazyListState()
+                                TrackListWithFastScroll(
+                                    tracks = tracks,
+                                    listState = stateList,
+                                    activeTrackUri = activeTrackUri,
+                                    accent = Accent,
+                                    textPrimary = TextPrimary,
+                                    textSub = TextSub,
+                                    debouncer = debouncer,
+                                    onTrackSelect = { track ->
+                                        viewModel.playTrack(track, tracks)
+                                        navigator.pushFade(Screen.Player)
+                                    },
+                                    onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                                    onDeleteClick = { track ->
+                                        viewModel.removeTrackFromPlaylist(context, state.playlistId, track.uri)
+                                    },
+                                    emptyMessage = "Sin canciones en la lista"
+                                )
+                            }
+                            state.artist != null -> {
+                                val filtered = viewModel.playlist.filter { it.artist == state.artist }
+                                val stateList = rememberLazyListState()
+                                TrackListWithFastScroll(
+                                    tracks = filtered,
+                                    listState = stateList,
+                                    activeTrackUri = activeTrackUri,
+                                    accent = Accent,
+                                    textPrimary = TextPrimary,
+                                    textSub = TextSub,
+                                    debouncer = debouncer,
+                                    onTrackSelect = { track ->
+                                        viewModel.playTrack(track, filtered)
+                                        navigator.pushFade(Screen.Player)
+                                    },
+                                    onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                                    keySelector = { it.title }
+                                )
+                            }
+                            state.album != null -> {
+                                val filtered = viewModel.playlist.filter { it.album == state.album }
+                                val stateList = rememberLazyListState()
+                                TrackListWithFastScroll(
+                                    tracks = filtered,
+                                    listState = stateList,
+                                    activeTrackUri = activeTrackUri,
+                                    accent = Accent,
+                                    textPrimary = TextPrimary,
+                                    textSub = TextSub,
+                                    debouncer = debouncer,
+                                    onTrackSelect = { track ->
+                                        viewModel.playTrack(track, filtered)
+                                        navigator.pushFade(Screen.Player)
+                                    },
+                                    onFavoriteToggle = { viewModel.toggleFavorite(it) },
+                                    keySelector = { it.title }
+                                )
+                            }
                         }
                     }
-                    val stateList = rememberLazyListState()
-                    TrackListWithFastScroll(
-                        tracks = filtered,
-                        listState = stateList,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, filtered)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        emptyMessage = "No se encontraron canciones"
-                    )
-                }
-                state.chip == "Recommendations" || state.chip == "Recomendaciones" -> {
-                    RecommendationsScreen(
-                        viewModel = viewModel,
-                        navigator = navigator,
-                        tabRefreshKey = recommendationsTabTapCount,
-                        onNavigateToAnalyze = { selectedChip = "Analyze" },
-                        onNavigateToLibrary = { selectedChip = "All Songs" }
-                    )
-                }
-                state.chip == "Analyze" || state.chip == "Vectors" -> {
-                    VectorScreen(viewModel = viewModel)
-                }
-                state.chip == "Stats" -> {
-                    StatsScreen(viewModel = viewModel)
-                }
-                state.chip == "About" -> {
-                    AboutScreen()
-                }
-                else -> {
-                    TrackListWithFastScroll(
-                        tracks = viewModel.playlist,
-                        listState = listState,
-                        activeTrackUri = activeTrackUri,
-                        accent = Accent,
-                        textPrimary = TextPrimary,
-                        textSub = TextSub,
-                        debouncer = debouncer,
-                        onTrackSelect = { track ->
-                            viewModel.playTrack(track, viewModel.playlist)
-                            navigator.pushFade(Screen.Player)
-                        },
-                        onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                        emptyMessage = "No tracks in library"
-                    )
                 }
             }
         }

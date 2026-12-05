@@ -49,6 +49,7 @@ fun RecommendationsScreen(
     viewModel: PlayerViewModel,
     navigator: CustomNavigator,
     tabRefreshKey: Int = 0,
+    isSettledOnTab: Boolean = true,
     onNavigateToAnalyze: () -> Unit,
     onNavigateToLibrary: () -> Unit
 ) {
@@ -61,8 +62,9 @@ fun RecommendationsScreen(
 
     val activeTrackUri = viewModel.playbackQueue.getOrNull(viewModel.currentTrackIndex)?.uri
 
-    // Recalcular solo al tocar/entrar a la pestaña, cambiar de filtro o pulsar actualizar
-    LaunchedEffect(selectedMode, refreshTrigger, tabRefreshKey, viewModel.playlist.size) {
+    // Recalcular solo al detenerse en la pestaña, tocar el chip, cambiar de filtro o pulsar actualizar
+    LaunchedEffect(selectedMode, refreshTrigger, tabRefreshKey, viewModel.playlist.size, isSettledOnTab) {
+        if (!isSettledOnTab) return@LaunchedEffect
         isLoading = true
         viewModel.flushListeningStatsNow()
         val tracksSnapshot = viewModel.playlist.toList()
