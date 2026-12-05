@@ -341,6 +341,65 @@ fun CrossfadeSelector(
         }
     }
 }
+
+private val AUDIO_GAIN_OPTIONS = listOf(0, 2, 4, 6)
+
+@Composable
+fun AudioGainSelector(
+    currentGainDb: Int,
+    onGainSelected: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AUDIO_GAIN_OPTIONS.forEach { db ->
+                val isActive = currentGainDb == db
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isActive) Color.White else Color.White.copy(alpha = 0.22f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isActive) Color.White else Color.White.copy(alpha = 0.40f)
+                    ),
+                    modifier = Modifier
+                        .clickable { onGainSelected(db) }
+                        .height(28.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = if (db == 0) "0 dB (Puro)" else "+${db} dB",
+                            fontSize = 12.sp,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isActive) Color.Black else Color.White
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = if (currentGainDb == 0) {
+                "Audio sin compresión · Salida 32-bit Float activa"
+            } else {
+                "Realce +${currentGainDb} dB para pistas con volumen bajo · 32-bit Float"
+            },
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.65f),
+            textAlign = TextAlign.Center
+        )
+    }
+}
 private data class LrcLine(val startMs: Long, val text: String)
 
 private fun parseSyncedLyrics(lrc: String): List<LrcLine> {
@@ -1760,6 +1819,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 useAltLayout = useAltLayout,
                 playbackSpeed = viewModel.playbackSpeed,
                 crossfadeSeconds = viewModel.crossfadeSeconds,
+                audioGainDb = viewModel.audioGainDb,
                 accent = Accent,
                 textPrimary = TextPrimary,
                 textSub = TextSub,
@@ -1778,6 +1838,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 },
                 onChangePlaybackSpeed = { viewModel.changePlaybackSpeed(it) },
                 onSetCrossfadeDuration = { viewModel.setCrossfadeDuration(it) },
+                onSetAudioGain = { viewModel.setAudioGain(it) },
                 onDismiss = { showPlayerOptionsSheet = false }
             )
         }
@@ -2264,6 +2325,7 @@ private fun PlayerOptionsSheet(
     useAltLayout: Boolean,
     playbackSpeed: Float,
     crossfadeSeconds: Int,
+    audioGainDb: Int,
     accent: Color,
     textPrimary: Color,
     textSub: Color,
@@ -2273,6 +2335,7 @@ private fun PlayerOptionsSheet(
     onToggleAltLayout: () -> Unit,
     onChangePlaybackSpeed: (Float) -> Unit,
     onSetCrossfadeDuration: (Int) -> Unit,
+    onSetAudioGain: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     val safeAccent = remember(accent) { ensureVisibleAccent(accent, minLuminance = 0.65f) }
@@ -2408,7 +2471,7 @@ private fun PlayerOptionsSheet(
                                                 .clickable { audioTab = 1 }
                                                 .height(26.dp)
                                         ) {
-                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                                                 Text(
                                                     text = if (crossfadeSeconds == 0) "Gapless" else "${crossfadeSeconds}s",
                                                     fontSize = 11.sp,
@@ -2417,24 +2480,44 @@ private fun PlayerOptionsSheet(
                                                 )
                                             }
                                         }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (audioTab == 2) Color.White else Color.Transparent,
+                                            border = if (audioTab == 2) BorderStroke(1.dp, Color.White) else null,
+                                            modifier = Modifier
+                                                .clickable { audioTab = 2 }
+                                                .height(26.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                                Text(
+                                                    text = if (audioGainDb == 0) "0 dB" else "+${audioGainDb} dB",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (audioTab == 2) Color.Black else Color.White
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
-                                if (audioTab == 0) {
-                                    SpeedSelector(
+                                when (audioTab) {
+                                    0 -> SpeedSelector(
                                         currentSpeed = playbackSpeed,
                                         accent = accent,
                                         textPrimary = textPrimary,
                                         onSpeedSelected = onChangePlaybackSpeed
                                     )
-                                } else {
-                                    CrossfadeSelector(
+                                    1 -> CrossfadeSelector(
                                         currentCrossfade = crossfadeSeconds,
                                         accent = accent,
                                         textPrimary = textPrimary,
                                         onCrossfadeSelected = onSetCrossfadeDuration
+                                    )
+                                    else -> AudioGainSelector(
+                                        currentGainDb = audioGainDb,
+                                        onGainSelected = onSetAudioGain
                                     )
                                 }
                             }

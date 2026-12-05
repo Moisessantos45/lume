@@ -144,6 +144,7 @@ class PlayerViewModel : ViewModel() {
     var sleepTimerRemainingSeconds by mutableStateOf<Long?>(null)
     private var sleepTimerJob: kotlinx.coroutines.Job? = null
     var crossfadeSeconds by mutableIntStateOf(0)
+    var audioGainDb by mutableIntStateOf(0)
     private var isCrossfading = false
     private var crossfadeRampJob: kotlinx.coroutines.Job? = null
     var isLoading by mutableStateOf(false)
@@ -408,6 +409,8 @@ class PlayerViewModel : ViewModel() {
                 isShuffleEnabled = prefs.getBoolean("shuffle_enabled", false)
                 isInfiniteRadioEnabled = prefs.getBoolean("infinite_radio_enabled", false)
                 crossfadeSeconds = prefs.getInt("crossfade_seconds", 0)
+                audioGainDb = prefs.getInt("audio_gain_db", 0).coerceIn(0, 6)
+                PlaybackService.setAudioGainDb(audioGainDb)
                 playbackPrefsLoaded = true
             }
             player.removeListener(playerListener)
@@ -492,6 +495,8 @@ class PlayerViewModel : ViewModel() {
                 isShuffleEnabled = prefs.getBoolean("shuffle_enabled", false)
                 isInfiniteRadioEnabled = prefs.getBoolean("infinite_radio_enabled", false)
                 crossfadeSeconds = prefs.getInt("crossfade_seconds", 0)
+                audioGainDb = prefs.getInt("audio_gain_db", 0).coerceIn(0, 6)
+                PlaybackService.setAudioGainDb(audioGainDb)
                 playbackPrefsLoaded = true
                 exoPlayer?.repeatMode = when (repeatMode) {
                     RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -1427,6 +1432,18 @@ class PlayerViewModel : ViewModel() {
         } else {
             clearPreloadedGaplessTracks()
         }
+    }
+
+    fun setAudioGain(gainDb: Int) {
+        val clamped = gainDb.coerceIn(0, 6)
+        audioGainDb = clamped
+        appContext?.let { ctx ->
+            ctx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putInt("audio_gain_db", clamped)
+                .apply()
+        }
+        PlaybackService.setAudioGainDb(clamped)
     }
 
     fun getNextTrackIndexPreview(): Int? {

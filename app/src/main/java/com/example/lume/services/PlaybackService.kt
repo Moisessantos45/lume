@@ -1,9 +1,13 @@
 package com.example.lume.services
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -20,13 +24,23 @@ class PlaybackService : MediaSessionService() {
             internal set
 
         private var enhancer: android.media.audiofx.LoudnessEnhancer? = null
+        @Volatile
+        private var currentAudioGainDb: Int = 0
 
-                fun createLumePlayer(context: android.content.Context): ExoPlayer {
+        @OptIn(UnstableApi::class)
+        fun createLumePlayer(context: Context): ExoPlayer {
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences("lume_playback_prefs", Context.MODE_PRIVATE)
+            currentAudioGainDb = prefs.getInt("audio_gain_db", 0).coerceIn(0, 6)
+
             val attrs = androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(androidx.media3.common.C.USAGE_MEDIA)
                 .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build()
-            val p = ExoPlayer.Builder(context.applicationContext)
+            val renderersFactory = DefaultRenderersFactory(appCtx)
+                .setEnableAudioFloatOutput(true)
+                .setEnableAudioTrackPlaybackParams(true)
+            val p = ExoPlayer.Builder(appCtx, renderersFactory)
                 .setAudioAttributes(attrs, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL)
@@ -40,12 +54,26 @@ class PlaybackService : MediaSessionService() {
             return p
         }
 
+        fun setAudioGainDb(gainDb: Int) {
+            currentAudioGainDb = gainDb.coerceIn(0, 6)
+            val sessionId = playerInstance?.audioSessionId ?: androidx.media3.common.C.AUDIO_SESSION_ID_UNSET
+            attachEnhancer(sessionId)
+        }
+
         private fun attachEnhancer(sessionId: Int) {
+            if (currentAudioGainDb <= 0) {
+                try {
+                    enhancer?.enabled = false
+                    enhancer?.release()
+                } catch (_: Exception) {}
+                enhancer = null
+                return
+            }
             if (sessionId == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
             try {
                 enhancer?.release()
                 enhancer = android.media.audiofx.LoudnessEnhancer(sessionId).apply {
-                    setTargetGain(600) // +6 dB para pistas con volumen bajo
+                    setTargetGain(currentAudioGainDb * 100)
                     enabled = true
                 }
             } catch (_: Exception) {}
