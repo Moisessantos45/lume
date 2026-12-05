@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.lume.R
+import com.example.lume.util.AppUpdateInfo
 import com.example.lume.util.UpdateManager
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -41,6 +42,7 @@ fun AboutScreen() {
     var isChecking by remember { mutableStateOf(false) }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var pendingUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     val animatedProgress by animateFloatAsState(targetValue = downloadProgress, label = "progress_anim")
     val appVersion = remember { UpdateManager.getAppVersionName(context) }
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
@@ -60,34 +62,48 @@ fun AboutScreen() {
         }
     }
 
+    suspend fun startDownload(updateInfo: AppUpdateInfo) {
+        isDownloading = true
+        downloadProgress = 0f
+        val dlResult = UpdateManager.downloadApk(
+            context = context,
+            fileId = updateInfo.fileId,
+            fileName = updateInfo.fileName,
+            onProgress = { p -> downloadProgress = p }
+        )
+        dlResult.onSuccess { apkFile ->
+            pendingUpdateInfo = null
+            Toast.makeText(context, "Descarga completada. Iniciando instalación...", Toast.LENGTH_SHORT).show()
+            UpdateManager.installApk(context, apkFile)
+        }.onFailure { err ->
+            Toast.makeText(context, "Error al descargar actualización: ${err.message}", Toast.LENGTH_LONG).show()
+        }
+        isDownloading = false
+    }
+
     fun checkForUpdates() {
         if (isChecking || isDownloading) return
+        val cachedUpdate = pendingUpdateInfo
+        if (cachedUpdate != null) {
+            scope.launch {
+                startDownload(cachedUpdate)
+            }
+            return
+        }
         isChecking = true
         scope.launch {
             val checkResult = UpdateManager.checkUpdate(context)
             checkResult.onSuccess { updateInfo ->
                 if (updateInfo != null) {
+                    pendingUpdateInfo = updateInfo
                     Toast.makeText(context, "Nueva versión ${updateInfo.remoteVersion} encontrada. Descargando...", Toast.LENGTH_SHORT).show()
-                    isDownloading = true
-                    downloadProgress = 0f
-                    val dlResult = UpdateManager.downloadApk(
-                        context = context,
-                        fileId = updateInfo.fileId,
-                        fileName = updateInfo.fileName,
-                        onProgress = { p -> downloadProgress = p }
-                    )
-                    dlResult.onSuccess { apkFile ->
-                        Toast.makeText(context, "Descarga completada. Iniciando instalación...", Toast.LENGTH_SHORT).show()
-                        UpdateManager.installApk(context, apkFile)
-                    }.onFailure { err ->
-                        Toast.makeText(context, "Error al descargar actualización: ${err.message}", Toast.LENGTH_LONG).show()
-                    }
-                    isDownloading = false
+                    isChecking = false
+                    startDownload(updateInfo)
                 } else {
                     Toast.makeText(context, "Ya tienes la última versión instalada ($appVersion)", Toast.LENGTH_SHORT).show()
                 }
             }.onFailure { err ->
-                Toast.makeText(context, "Error al comprobar actualizaciones: ${err.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Error al comprobar actualizaciones: ${err.message}", Toast.LENGTH_LONG).show()
             }
             isChecking = false
         }
@@ -310,7 +326,7 @@ fun AboutScreen() {
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Buscar Actualizaciones",
+                                    text = pendingUpdateInfo?.let { "Reintentar descarga (${it.remoteVersion})" } ?: "Buscar Actualizaciones",
                                     color = Color.Black,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp

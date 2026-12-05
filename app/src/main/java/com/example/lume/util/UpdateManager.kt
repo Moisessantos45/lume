@@ -8,10 +8,12 @@ import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -32,27 +34,42 @@ object UpdateManager {
         try {
             val dir = context.getExternalFilesDir(null) ?: context.cacheDir
             dir.listFiles()?.forEach { file ->
-                if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                if (file.isFile && (file.name.endsWith(".apk", ignoreCase = true) || file.name.endsWith(".apk.tmp", ignoreCase = true))) {
                     file.delete()
                 }
             }
             context.cacheDir.listFiles()?.forEach { file ->
-                if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                if (file.isFile && (file.name.endsWith(".apk", ignoreCase = true) || file.name.endsWith(".apk.tmp", ignoreCase = true))) {
                     file.delete()
                 }
             }
         } catch (_: Exception) {}
     }
 
+    private fun extractErrorMessage(raw: String, httpCode: Int): String {
+        if (httpCode == 429) {
+            return "Límite de peticiones alcanzado (HTTP 429). Espera unos minutos e intenta de nuevo."
+        }
+        val parsed = try {
+            if (raw.trim().startsWith("{")) JSONObject(raw).optString("error", "") else ""
+        } catch (_: Exception) {
+            ""
+        }
+        return if (parsed.isNotBlank()) "HTTP $httpCode: $parsed" else "HTTP $httpCode"
+    }
+
     suspend fun checkUpdate(context: Context): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
         try {
             val endpoint = "$API_BASE_URL/version/lume?platforms=android"
             val url = URL(endpoint)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 12000
-            conn.readTimeout = 12000
-            conn.setRequestProperty("Accept", "application/json")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 15_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Connection", "close")
+            }
 
             val responseCode = conn.responseCode
             val responseText = if (responseCode in 200..299) {
@@ -60,10 +77,9 @@ object UpdateManager {
             } else {
                 conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
             }
-            conn.disconnect()
 
             if (responseCode != 200) {
-                return@withContext Result.failure(Exception("HTTP $responseCode: $responseText"))
+                return@withContext Result.failure(Exception(extractErrorMessage(responseText, responseCode)))
             }
 
             val json = JSONObject(responseText)
@@ -85,6 +101,8 @@ object UpdateManager {
             }
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -94,45 +112,101 @@ object UpdateManager {
         fileName: String,
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        try {
-            val downloadUrl = "$API_BASE_URL/download/$fileId"
-            val url = URL(downloadUrl)
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 20000
-            conn.readTimeout = 30000
+        val downloadUrl = "$API_BASE_URL/download/$fileId"
+        val dir = context.getExternalFilesDir(null) ?: context.cacheDir
+        val cleanName = if (fileName.isNotBlank()) fileName else "lume-update.apk"
+        val targetFile = File(dir, cleanName)
+        val tempFile = File(dir, "$cleanName.tmp")
 
-            if (conn.responseCode != 200) {
-                conn.disconnect()
-                return@withContext Result.failure(Exception("Error al descargar archivo: HTTP ${conn.responseCode}"))
-            }
+        val maxAttempts = 3
+        var lastError: Exception? = null
 
-            val totalBytes = conn.contentLength.toLong()
-            val dir = context.getExternalFilesDir(null) ?: context.cacheDir
-            val cleanName = if (fileName.isNotBlank()) fileName else "lume-update.apk"
-            val targetFile = File(dir, cleanName)
-
-            conn.inputStream.use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    var read: Int
-                    var receivedBytes = 0L
-                    while (input.read(buffer).also { read = it } != -1) {
-                        output.write(buffer, 0, read)
-                        receivedBytes += read
-                        if (totalBytes > 0) {
-                            val progress = (receivedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
-                            onProgress(progress)
-                        }
-                    }
-                    output.flush()
+        for (attempt in 1..maxAttempts) {
+            var conn: HttpURLConnection? = null
+            try {
+                if (tempFile.exists()) tempFile.delete()
+                if (attempt > 1) {
+                    withContext(Dispatchers.Main) { onProgress(0f) }
                 }
+
+                val url = URL(downloadUrl)
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 25_000
+                    readTimeout = 60_000
+                    instanceFollowRedirects = true
+                    // Evitar que nginx comprima el APK con gzip (mantiene Content-Length y evita chunked)
+                    setRequestProperty("Accept-Encoding", "identity")
+                    setRequestProperty("Connection", "close")
+                }
+
+                val responseCode = conn.responseCode
+                if (responseCode != 200) {
+                    val errorBody = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                    val msg = extractErrorMessage(errorBody, responseCode)
+                    // Nunca reintentar 4xx (especialmente 429 rate-limit)
+                    if (responseCode in 400..499) {
+                        return@withContext Result.failure(Exception(msg))
+                    }
+                    throw IOException(msg)
+                }
+
+                val totalBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    conn.contentLengthLong
+                } else {
+                    conn.contentLength.toLong()
+                }
+
+                var receivedBytes = 0L
+                var lastProgressUpdateMs = 0L
+                conn.inputStream.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            receivedBytes += read
+                            if (totalBytes > 0L) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastProgressUpdateMs >= 80L || receivedBytes >= totalBytes) {
+                                    lastProgressUpdateMs = now
+                                    val progress = (receivedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    withContext(Dispatchers.Main) { onProgress(progress) }
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (receivedBytes <= 0L) {
+                    throw IOException("Archivo descargado vacío")
+                }
+                if (totalBytes > 0L && receivedBytes != totalBytes) {
+                    throw IOException("Descarga incompleta ($receivedBytes / $totalBytes bytes)")
+                }
+
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+
+                withContext(Dispatchers.Main) { onProgress(1f) }
+                return@withContext Result.success(targetFile)
+            } catch (e: Exception) {
+                lastError = e
+                if (tempFile.exists()) tempFile.delete()
+                Log.w(TAG, "APK download attempt $attempt/$maxAttempts failed: ${e.message}")
+                if (attempt < maxAttempts) {
+                    delay(1500L * attempt)
+                }
+            } finally {
+                conn?.disconnect()
             }
-            conn.disconnect()
-            Result.success(targetFile)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+
+        Result.failure(lastError ?: IOException("No se pudo completar la descarga"))
     }
 
     fun installApk(context: Context, apkFile: File) {
