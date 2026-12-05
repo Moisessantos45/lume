@@ -10,5 +10,6 @@
 -keep class androidx.media3.common.** { *; }
 
 # Keep service entry points (referenced from AndroidManifest)
+-keep public class com.example.lume.LumeApplication { *; }
 -keep public class com.example.lume.services.PlaybackService { *; }
 -keep public class com.example.lume.MainActivity { *; }

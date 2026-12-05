@@ -83,6 +83,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -183,10 +184,13 @@ class PlayerViewModel : ViewModel() {
     val customPlaylists = mutableStateListOf<Playlist>()
     val selectedPlaylistTracks = mutableStateListOf<Track>()
     val playlistTrackCounts = androidx.compose.runtime.mutableStateMapOf<Long, Int>()
+    private var playlistsObserverJob: kotlinx.coroutines.Job? = null
     private var playlistTracksJob: kotlinx.coroutines.Job? = null
+    private var smartShuffleWarmedUp = false
 
     fun observePlaylists(context: Context) {
-        scope.launch {
+        if (playlistsObserverJob?.isActive == true) return
+        playlistsObserverJob = scope.launch {
             val repo = repository ?: MusicRepository.get(context)
             repo.observePlaylists().collect { list ->
                 withContext(Dispatchers.Main) {
@@ -439,7 +443,10 @@ class PlayerViewModel : ViewModel() {
         } else if (playbackQueue.isEmpty()) {
             playbackQueue.addAll(playlist)
         }
-        SmartShuffleService.instance.warmUp(playlist, context)
+        if (!smartShuffleWarmedUp && playlist.isNotEmpty()) {
+            SmartShuffleService.instance.warmUp(playlist, context)
+            smartShuffleWarmedUp = true
+        }
     }
 
     private suspend fun waitForPlayerInstance(context: Context, timeoutMs: Long = 5000): ExoPlayer {
@@ -533,6 +540,10 @@ class PlayerViewModel : ViewModel() {
                         }
                     }
                 }
+            }
+            if (loadedTracks.isNotEmpty()) {
+                SmartShuffleService.instance.warmUp(loadedTracks, context)
+                smartShuffleWarmedUp = true
             }
             syncAllFolders(context)
         }
@@ -1620,7 +1631,19 @@ class PlayerViewModel : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
-        flushPendingListeningStats(force = true)
+        val uri = pendingStatsTrackUri
+        val deltaMs = pendingStatsMs
+        val ctx = appContext
+        if (uri != null && deltaMs > 0L && ctx != null) {
+            pendingStatsMs = 0L
+            writeListeningStatsDelta(ctx, uri, deltaMs)
+        }
+        cancelPendingRadioFetch()
+        sleepTimerJob?.cancel()
+        crossfadeRampJob?.cancel()
+        playlistsObserverJob?.cancel()
+        playlistTracksJob?.cancel()
+        scope.cancel()
         PlaybackService.playerViewModelInstance = null
         PlaybackService.playerInstance?.removeListener(playerListener)
     }

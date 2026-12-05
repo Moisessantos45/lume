@@ -668,27 +668,11 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     var similarTracks by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf<List<SimilarTrack>>(emptyList()) }
     var isLoadingSimilar by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf(false) }
     var hasVectorForCurrentTrack by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf(true) }
+    var similarLoadedForTrack by remember(track.uri, track.artist, track.title, track.songId) { mutableStateOf(false) }
 
-    LaunchedEffect(track.uri, track.artist, track.title, track.songId) {
-        isLoadingSimilar = true
-        val hasVec = VectorSearchManager.hasVectorForTrack(context, track)
-        hasVectorForCurrentTrack = hasVec
-        if (hasVec) {
-            similarTracks = VectorSearchManager.findSimilarTracks(
-                context = context,
-                currentTrack = track,
-                candidateTracks = viewModel.playlist,
-                limit = 15,
-                recentUris = viewModel.getRecentSessionUris()
-            )
-        } else {
-            similarTracks = emptyList()
-        }
-        isLoadingSimilar = false
-    }
-
-    LaunchedEffect(showSimilarSongs) {
-        if (showSimilarSongs && similarTracks.isEmpty()) {
+    // Carga diferida: no carga la tabla completa de embeddings en RAM hasta que el usuario abre "Similares"
+    LaunchedEffect(showSimilarSongs, track.uri, track.artist, track.title, track.songId) {
+        if (showSimilarSongs && !similarLoadedForTrack) {
             isLoadingSimilar = true
             val hasVec = VectorSearchManager.hasVectorForTrack(context, track)
             hasVectorForCurrentTrack = hasVec
@@ -696,11 +680,14 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                 similarTracks = VectorSearchManager.findSimilarTracks(
                     context = context,
                     currentTrack = track,
-                    candidateTracks = viewModel.playlist,
+                    candidateTracks = viewModel.playlist.toList(),
                     limit = 15,
                     recentUris = viewModel.getRecentSessionUris()
                 )
+            } else {
+                similarTracks = emptyList()
             }
+            similarLoadedForTrack = true
             isLoadingSimilar = false
         }
     }
@@ -708,7 +695,7 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     var themeColors by remember(track.uri) { mutableStateOf<ExtractedThemeColors?>(null) }
 
     LaunchedEffect(track.uri) {
-        val bmp = com.example.lume.util.CoverCache.loadCover(context, track.uri, targetWidth = 120, targetHeight = 120)
+        val bmp = com.example.lume.util.CoverCache.loadCover(context, track.uri, targetWidth = 240, targetHeight = 240)
         if (bmp != null) {
             themeColors = extractThemeColors(bmp)
         } else {
