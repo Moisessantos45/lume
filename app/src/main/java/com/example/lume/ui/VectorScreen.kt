@@ -127,10 +127,21 @@ fun VectorScreen(
         }
     }
 
-    LaunchedEffect(isSettledOnTab) {
-        if (isSettledOnTab && stats == null) {
-            refreshStats()
+    fun recheckApiConnection() {
+        scope.launch {
+            isApiOnline = null
             isApiOnline = VectorSearchManager.checkApiHealth()
+        }
+    }
+
+    LaunchedEffect(isSettledOnTab) {
+        if (isSettledOnTab) {
+            if (stats == null) {
+                refreshStats()
+            }
+            if (isApiOnline != true) {
+                recheckApiConnection()
+            }
         }
     }
 
@@ -180,6 +191,12 @@ fun VectorScreen(
 
     fun startApiVectorization() {
         if (isProcessing) return
+        if (isApiOnline != true) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Sin conexión con la API. Verifica tu internet o usa un archivo JSON local.")
+            }
+            return
+        }
         if (sendScopeMode == ApiSendScope.SELECTED_SONGS && selectedApiUris.isEmpty()) {
             songPickerTarget = SongPickerTarget.API
             return
@@ -340,7 +357,10 @@ fun VectorScreen(
                                     false -> Color(0xFFEF5350).copy(alpha = 0.6f)
                                     null -> Color.White.copy(alpha = 0.15f)
                                 }
-                            )
+                            ),
+                            modifier = Modifier.clickable(enabled = !isProcessing && isApiOnline == false) {
+                                recheckApiConnection()
+                            }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -362,7 +382,7 @@ fun VectorScreen(
                                 Text(
                                     text = when (isApiOnline) {
                                         true -> "API en línea (${BuildConfig.VECTOR_API_URL.removePrefix("https://").removePrefix("http://")})"
-                                        false -> "API no accesible (${BuildConfig.VECTOR_API_URL})"
+                                        false -> "Sin conexión · Toca para reintentar"
                                         null -> "Comprobando conexión con la API..."
                                     },
                                     fontSize = 11.5.sp,
@@ -373,6 +393,14 @@ fun VectorScreen(
                                     },
                                     fontWeight = FontWeight.Medium
                                 )
+                                if (isApiOnline == false) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Reintentar conexión",
+                                        tint = Color(0xFFFFCDD2),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -437,6 +465,9 @@ fun VectorScreen(
             // ==========================================
             // SECCIÓN 1: Vectorización en la Nube (API)
             // ==========================================
+            val isApiAvailable = isApiOnline == true
+            val apiControlsEnabled = !isProcessing && isApiAvailable
+
             Text(
                 text = "Vectorización en la Nube (API)",
                 fontSize = 15.sp,
@@ -447,7 +478,10 @@ fun VectorScreen(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Card,
-                border = BorderStroke(1.dp, AccentCoral.copy(alpha = 0.35f)),
+                border = BorderStroke(
+                    1.dp,
+                    if (isApiAvailable) AccentCoral.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.08f)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -505,7 +539,7 @@ fun VectorScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !isProcessing) { sendScopeMode = ApiSendScope.ALL_SONGS }
+                            .clickable(enabled = apiControlsEnabled) { sendScopeMode = ApiSendScope.ALL_SONGS }
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -516,7 +550,7 @@ fun VectorScreen(
                                 selected = sendScopeMode == ApiSendScope.ALL_SONGS,
                                 onClick = { sendScopeMode = ApiSendScope.ALL_SONGS },
                                 colors = RadioButtonDefaults.colors(selectedColor = AccentCoral),
-                                enabled = !isProcessing
+                                enabled = apiControlsEnabled
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -566,7 +600,7 @@ fun VectorScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !isProcessing) { sendScopeMode = ApiSendScope.MISSING_ONLY }
+                            .clickable(enabled = apiControlsEnabled) { sendScopeMode = ApiSendScope.MISSING_ONLY }
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -577,7 +611,7 @@ fun VectorScreen(
                                 selected = sendScopeMode == ApiSendScope.MISSING_ONLY,
                                 onClick = { sendScopeMode = ApiSendScope.MISSING_ONLY },
                                 colors = RadioButtonDefaults.colors(selectedColor = AccentCoral),
-                                enabled = !isProcessing
+                                enabled = apiControlsEnabled
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -626,7 +660,7 @@ fun VectorScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !isProcessing) {
+                            .clickable(enabled = apiControlsEnabled) {
                                 sendScopeMode = ApiSendScope.SELECTED_SONGS
                                 if (selectedApiUris.isEmpty()) {
                                     songPickerTarget = SongPickerTarget.API
@@ -647,7 +681,7 @@ fun VectorScreen(
                                         }
                                     },
                                     colors = RadioButtonDefaults.colors(selectedColor = AccentCoral),
-                                    enabled = !isProcessing
+                                    enabled = apiControlsEnabled
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
@@ -692,7 +726,7 @@ fun VectorScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = { songPickerTarget = SongPickerTarget.API },
-                                    enabled = !isProcessing && totalSongs > 0,
+                                    enabled = apiControlsEnabled && totalSongs > 0,
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, AccentCoral.copy(alpha = 0.6f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentCoral),
@@ -746,7 +780,7 @@ fun VectorScreen(
                                         selectedContainerColor = AccentCoral,
                                         selectedLabelColor = Color.White
                                     ),
-                                    enabled = !isProcessing,
+                                    enabled = apiControlsEnabled,
                                     modifier = Modifier.weight(1f)
                                 )
                                 FilterChip(
@@ -757,7 +791,7 @@ fun VectorScreen(
                                         selectedContainerColor = AccentCoral,
                                         selectedLabelColor = Color.White
                                     ),
-                                    enabled = !isProcessing,
+                                    enabled = apiControlsEnabled,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -765,8 +799,10 @@ fun VectorScreen(
                     }
 
                     val isMissingEmpty = sendScopeMode == ApiSendScope.MISSING_ONLY && missingEstimated <= 0
-                    val canStartApi = !isProcessing && totalSongs > 0 && !isMissingEmpty
+                    val canStartApi = apiControlsEnabled && totalSongs > 0 && !isMissingEmpty
                     val apiButtonLabel = when {
+                        isApiOnline == null -> "Comprobando conexión con la API..."
+                        isApiOnline == false -> "Sin conexión con la API (bloqueado)"
                         isMissingEmpty -> "No hay canciones pendientes de vectorizar"
                         sendScopeMode == ApiSendScope.SELECTED_SONGS && selectedApiUris.isEmpty() -> "Seleccionar canciones para vectorizar"
                         sendScopeMode == ApiSendScope.SELECTED_SONGS -> "Vectorizar ${selectedApiUris.size} canciones seleccionadas"
@@ -781,8 +817,8 @@ fun VectorScreen(
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AccentCoral,
                             contentColor = Color.White,
-                            disabledContainerColor = if (isMissingEmpty) Color.White.copy(alpha = 0.08f) else AccentCoral.copy(alpha = 0.35f),
-                            disabledContentColor = if (isMissingEmpty) TextSub.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.5f)
+                            disabledContainerColor = Color.White.copy(alpha = 0.08f),
+                            disabledContentColor = TextSub.copy(alpha = 0.6f)
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
