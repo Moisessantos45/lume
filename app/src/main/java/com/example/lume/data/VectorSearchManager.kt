@@ -120,6 +120,7 @@ object VectorSearchManager {
         context: Context,
         uri: android.net.Uri,
         mode: VectorImportMode,
+        allowedSongIds: Set<String>? = null,
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): VectorImportResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
@@ -175,6 +176,11 @@ object VectorSearchManager {
                                 reader.endObject()
 
                                 if (id.isBlank() || vectorB64.isBlank()) {
+                                    skippedCount++
+                                    continue
+                                }
+
+                                if (allowedSongIds != null && !allowedSongIds.contains(id)) {
                                     skippedCount++
                                     continue
                                 }

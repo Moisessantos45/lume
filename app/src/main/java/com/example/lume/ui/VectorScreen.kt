@@ -12,6 +12,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
@@ -33,12 +36,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.lume.BuildConfig
 import com.example.lume.PlayerViewModel
+import com.example.lume.Track
 import com.example.lume.data.VectorImportMode
 import com.example.lume.data.VectorSearchManager
 import com.example.lume.data.VectorStats
@@ -64,8 +69,26 @@ private fun formatDurationMs(ms: Long): String {
 }
 
 enum class ApiSendScope {
-    ALL_SONGS,    // Enviar todas las canciones de la biblioteca (recomendado 1ª vez o BD vacía)
-    MISSING_ONLY  // Enviar sólo canciones que no tienen vector en BD
+    ALL_SONGS,       // Enviar todas las canciones de la biblioteca (recomendado 1ª vez o BD vacía)
+    MISSING_ONLY,    // Enviar sólo canciones que no tienen vector en BD
+    SELECTED_SONGS   // Elegir manualmente qué canciones vectorizar o actualizar
+}
+
+private enum class SongPickerTarget {
+    API,
+    JSON
+}
+
+private enum class SongPickerFilter {
+    ALL,
+    WITHOUT_VECTOR,
+    WITH_VECTOR
+}
+
+private fun trackHasVector(track: Track, existingVectorIds: Set<String>): Boolean {
+    if (existingVectorIds.isEmpty()) return false
+    val candidateIds = VectorSearchManager.getCandidateIdsForTrack(track)
+    return candidateIds.any { it in existingVectorIds }
 }
 
 @Composable
@@ -78,6 +101,7 @@ fun VectorScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var stats by remember { mutableStateOf<VectorStats?>(null) }
+    var existingVectorIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isProcessing by remember { mutableStateOf(false) }
     var processTitle by remember { mutableStateOf("") }
     var processMessage by remember { mutableStateOf("") }
@@ -89,12 +113,17 @@ fun VectorScreen(
     var lastApiDurationMs by remember { mutableStateOf<Long?>(null) }
     var lastApiItemCount by remember { mutableIntStateOf(0) }
 
+    var selectedApiUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingJsonAllowedIds by remember { mutableStateOf<Set<String>?>(null) }
+    var songPickerTarget by remember { mutableStateOf<SongPickerTarget?>(null) }
+
     var currentFileImportMode by remember { mutableStateOf(VectorImportMode.REPLACE_EXISTING) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     fun refreshStats() {
         scope.launch {
             stats = VectorSearchManager.getStats(context)
+            existingVectorIds = VectorSearchManager.getExistingVectorSongIds(context)
         }
     }
 
@@ -108,10 +137,16 @@ fun VectorScreen(
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
+        val allowedIdsSnapshot = pendingJsonAllowedIds
+        pendingJsonAllowedIds = null
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             isProcessing = true
-            processTitle = "Importando archivo JSON local"
+            processTitle = if (allowedIdsSnapshot != null) {
+                "Importando selección desde JSON"
+            } else {
+                "Importando archivo JSON local"
+            }
             processMessage = "Leyendo archivo y decodificando vectores..."
             processProgress = 0f
             try {
@@ -119,6 +154,7 @@ fun VectorScreen(
                     context = context,
                     uri = uri,
                     mode = currentFileImportMode,
+                    allowedSongIds = allowedIdsSnapshot,
                     onProgress = { processed, total ->
                         processProgress = if (total > 0) processed.toFloat() / total else 0f
                         processMessage = "Importados $processed de $total vectores..."
@@ -126,10 +162,10 @@ fun VectorScreen(
                 )
 
                 refreshStats()
-                val modeDesc = if (currentFileImportMode == VectorImportMode.REPLACE_EXISTING) {
-                    "Actualización completa"
-                } else {
-                    "Nuevos añadidos"
+                val modeDesc = when {
+                    allowedIdsSnapshot != null -> "Importación selectiva"
+                    currentFileImportMode == VectorImportMode.REPLACE_EXISTING -> "Actualización completa"
+                    else -> "Nuevos añadidos"
                 }
                 snackbarHostState.showSnackbar(
                     "$modeDesc: ${result.processedCount} procesados, ${result.skippedCount} omitidos (${result.durationMs} ms)"
@@ -144,6 +180,10 @@ fun VectorScreen(
 
     fun startApiVectorization() {
         if (isProcessing) return
+        if (sendScopeMode == ApiSendScope.SELECTED_SONGS && selectedApiUris.isEmpty()) {
+            songPickerTarget = SongPickerTarget.API
+            return
+        }
         if (sendScopeMode == ApiSendScope.MISSING_ONLY && ((viewModel.playlist.size - (stats?.totalVectors ?: 0)) <= 0)) {
             scope.launch {
                 snackbarHostState.showSnackbar("No hay canciones pendientes de vectorizar.")
@@ -163,27 +203,36 @@ fun VectorScreen(
             processProgress = 0f
 
             try {
-                val tracksToSend = if (sendScopeMode == ApiSendScope.MISSING_ONLY) {
-                    val existingIds = VectorSearchManager.getExistingVectorSongIds(context)
-                    allTracks.filter { track ->
-                        val id = track.songId.ifBlank { SongIdGenerator.generate(track.artist, track.title) }
-                        id !in existingIds
+                val tracksToSend = when (sendScopeMode) {
+                    ApiSendScope.MISSING_ONLY -> {
+                        val existingIds = VectorSearchManager.getExistingVectorSongIds(context)
+                        allTracks.filter { track ->
+                            val id = track.songId.ifBlank { SongIdGenerator.generate(track.artist, track.title) }
+                            id !in existingIds
+                        }
                     }
-                } else {
-                    allTracks
+                    ApiSendScope.SELECTED_SONGS -> {
+                        allTracks.filter { it.uri in selectedApiUris }
+                    }
+                    ApiSendScope.ALL_SONGS -> allTracks
                 }
 
                 if (tracksToSend.isEmpty()) {
-                    snackbarHostState.showSnackbar("Todas las canciones ya tienen vectores generados en la base de datos.")
+                    val emptyMsg = if (sendScopeMode == ApiSendScope.SELECTED_SONGS) {
+                        "No se encontraron las canciones seleccionadas en tu biblioteca."
+                    } else {
+                        "Todas las canciones ya tienen vectores generados en la base de datos."
+                    }
+                    snackbarHostState.showSnackbar(emptyMsg)
                     isProcessing = false
                     return@launch
                 }
 
                 processTitle = "Vectorizando en la Nube con IA"
-                val effectiveImportMode = if (sendScopeMode == ApiSendScope.MISSING_ONLY) {
-                    VectorImportMode.INSERT_NEW_ONLY
-                } else {
-                    apiImportMode
+                val effectiveImportMode = when (sendScopeMode) {
+                    ApiSendScope.MISSING_ONLY -> VectorImportMode.INSERT_NEW_ONLY
+                    ApiSendScope.SELECTED_SONGS -> VectorImportMode.REPLACE_EXISTING
+                    ApiSendScope.ALL_SONGS -> apiImportMode
                 }
 
                 val result = VectorSearchManager.vectoriseViaApi(
@@ -201,7 +250,11 @@ fun VectorScreen(
                 lastApiDurationMs = result.durationMs
                 lastApiItemCount = result.processedCount
                 val formattedTime = formatDurationMs(result.durationMs)
-                val modeDesc = if (effectiveImportMode == VectorImportMode.REPLACE_EXISTING) "Actualización completa" else "Solo faltantes"
+                val modeDesc = when {
+                    sendScopeMode == ApiSendScope.SELECTED_SONGS -> "Selección actualizada"
+                    effectiveImportMode == VectorImportMode.REPLACE_EXISTING -> "Actualización completa"
+                    else -> "Solo faltantes"
+                }
                 snackbarHostState.showSnackbar(
                     "$modeDesc: ${result.processedCount} vectores procesados en $formattedTime (${result.durationMs} ms)"
                 )
@@ -563,6 +616,110 @@ fun VectorScreen(
                         }
                     }
 
+                    // Opción C: Elegir canciones manualmente
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (sendScopeMode == ApiSendScope.SELECTED_SONGS) CardElevated else Color.Transparent,
+                        border = BorderStroke(
+                            1.dp,
+                            if (sendScopeMode == ApiSendScope.SELECTED_SONGS) AccentCoral else Color.White.copy(alpha = 0.10f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isProcessing) {
+                                sendScopeMode = ApiSendScope.SELECTED_SONGS
+                                if (selectedApiUris.isEmpty()) {
+                                    songPickerTarget = SongPickerTarget.API
+                                }
+                            }
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                RadioButton(
+                                    selected = sendScopeMode == ApiSendScope.SELECTED_SONGS,
+                                    onClick = {
+                                        sendScopeMode = ApiSendScope.SELECTED_SONGS
+                                        if (selectedApiUris.isEmpty()) {
+                                            songPickerTarget = SongPickerTarget.API
+                                        }
+                                    },
+                                    colors = RadioButtonDefaults.colors(selectedColor = AccentCoral),
+                                    enabled = !isProcessing
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Elegir canciones (${selectedApiUris.size})",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = AccentCoral.copy(alpha = 0.20f)
+                                        ) {
+                                            Text(
+                                                text = "Selectivo",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AccentCoral,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = "Escoge exactamente qué canciones vectorizar o actualizar su vector.",
+                                        fontSize = 11.sp,
+                                        color = TextSub,
+                                        lineHeight = 15.sp
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = sendScopeMode == ApiSendScope.SELECTED_SONGS,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                OutlinedButton(
+                                    onClick = { songPickerTarget = SongPickerTarget.API },
+                                    enabled = !isProcessing && totalSongs > 0,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, AccentCoral.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentCoral),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (selectedApiUris.isEmpty()) {
+                                            "Seleccionar canciones"
+                                        } else {
+                                            "Cambiar selección (${selectedApiUris.size})"
+                                        },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Modo de inserción al recibir la data: sólo aplica si se envían todas las canciones
                     AnimatedVisibility(
                         visible = sendScopeMode == ApiSendScope.ALL_SONGS,
@@ -609,6 +766,12 @@ fun VectorScreen(
 
                     val isMissingEmpty = sendScopeMode == ApiSendScope.MISSING_ONLY && missingEstimated <= 0
                     val canStartApi = !isProcessing && totalSongs > 0 && !isMissingEmpty
+                    val apiButtonLabel = when {
+                        isMissingEmpty -> "No hay canciones pendientes de vectorizar"
+                        sendScopeMode == ApiSendScope.SELECTED_SONGS && selectedApiUris.isEmpty() -> "Seleccionar canciones para vectorizar"
+                        sendScopeMode == ApiSendScope.SELECTED_SONGS -> "Vectorizar ${selectedApiUris.size} canciones seleccionadas"
+                        else -> "Iniciar Vectorización con la API"
+                    }
 
                     // Botón principal
                     Button(
@@ -631,7 +794,7 @@ fun VectorScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (isMissingEmpty) "No hay canciones pendientes de vectorizar" else "Iniciar Vectorización con la API",
+                            text = apiButtonLabel,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -730,6 +893,7 @@ fun VectorScreen(
 
                     Button(
                         onClick = {
+                            pendingJsonAllowedIds = null
                             currentFileImportMode = VectorImportMode.REPLACE_EXISTING
                             filePickerLauncher.launch(arrayOf("application/json", "*/*"))
                         },
@@ -793,6 +957,7 @@ fun VectorScreen(
 
                     Button(
                         onClick = {
+                            pendingJsonAllowedIds = null
                             currentFileImportMode = VectorImportMode.INSERT_NEW_ONLY
                             filePickerLauncher.launch(arrayOf("application/json", "*/*"))
                         },
@@ -806,6 +971,66 @@ fun VectorScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Seleccionar JSON e Insertar Faltantes", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            // Opción Archivo 3: Elegir canciones específicas desde JSON
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Card,
+                border = BorderStroke(1.dp, AccentCoral.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = AccentCoral.copy(alpha = 0.18f),
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = AccentCoral,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Elegir canciones desde JSON",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Importa o actualiza desde el JSON solo las canciones que selecciones",
+                                fontSize = 11.5.sp,
+                                color = TextSub
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { songPickerTarget = SongPickerTarget.JSON },
+                        enabled = !isProcessing && totalSongs > 0,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CardElevated,
+                            contentColor = TextPrimary
+                        ),
+                        border = BorderStroke(1.dp, AccentCoral.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Elegir canciones y seleccionar JSON", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -962,5 +1187,348 @@ fun VectorScreen(
             },
             containerColor = CardElevated
         )
+    }
+
+    val activePickerTarget = songPickerTarget
+    if (activePickerTarget != null) {
+        SongVectorSelectionDialog(
+            tracks = viewModel.playlist.toList(),
+            existingVectorIds = existingVectorIds,
+            initialSelectedUris = if (activePickerTarget == SongPickerTarget.API) selectedApiUris else emptySet(),
+            title = if (activePickerTarget == SongPickerTarget.API) {
+                "Elegir canciones para la API"
+            } else {
+                "Elegir canciones para JSON"
+            },
+            confirmLabel = { count ->
+                if (activePickerTarget == SongPickerTarget.API) {
+                    "Confirmar ($count)"
+                } else {
+                    "Elegir JSON ($count)"
+                }
+            },
+            onDismiss = { songPickerTarget = null },
+            onConfirm = { pickedUris ->
+                songPickerTarget = null
+                if (activePickerTarget == SongPickerTarget.API) {
+                    selectedApiUris = pickedUris
+                    sendScopeMode = ApiSendScope.SELECTED_SONGS
+                } else if (pickedUris.isNotEmpty()) {
+                    val selectedTracks = viewModel.playlist.filter { it.uri in pickedUris }
+                    val allowedIds = HashSet<String>(selectedTracks.size * 2)
+                    for (t in selectedTracks) {
+                        allowedIds.addAll(VectorSearchManager.getCandidateIdsForTrack(t))
+                    }
+                    pendingJsonAllowedIds = allowedIds
+                    currentFileImportMode = VectorImportMode.REPLACE_EXISTING
+                    filePickerLauncher.launch(arrayOf("application/json", "*/*"))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SongVectorSelectionDialog(
+    tracks: List<Track>,
+    existingVectorIds: Set<String>,
+    initialSelectedUris: Set<String>,
+    title: String,
+    confirmLabel: (Int) -> String,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(SongPickerFilter.ALL) }
+    val selectedUris = remember { mutableStateListOf<String>().apply { addAll(initialSelectedUris) } }
+
+    val vectorStatusMap = remember(tracks, existingVectorIds) {
+        tracks.associate { it.uri to trackHasVector(it, existingVectorIds) }
+    }
+
+    val filteredTracks = remember(tracks, searchQuery, filter, vectorStatusMap) {
+        val q = searchQuery.trim().lowercase()
+        tracks.filter { track ->
+            val hasVec = vectorStatusMap[track.uri] == true
+            val matchesFilter = when (filter) {
+                SongPickerFilter.ALL -> true
+                SongPickerFilter.WITHOUT_VECTOR -> !hasVec
+                SongPickerFilter.WITH_VECTOR -> hasVec
+            }
+            val matchesQuery = q.isEmpty() ||
+                track.title.lowercase().contains(q) ||
+                track.artist.lowercase().contains(q) ||
+                track.album.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Card,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.84f)
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "${selectedUris.size} seleccionada${if (selectedUris.size == 1) "" else "s"} de ${tracks.size}",
+                            fontSize = 11.5.sp,
+                            color = TextSub
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cerrar",
+                            tint = TextSub
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar por título, artista o álbum...", fontSize = 12.5.sp, color = TextSub.copy(alpha = 0.7f)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = TextSub,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Limpiar búsqueda",
+                                    tint = TextSub,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = AccentCoral,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                        cursorColor = AccentCoral
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = filter == SongPickerFilter.ALL,
+                        onClick = { filter = SongPickerFilter.ALL },
+                        label = { Text("Todas", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentCoral,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                    FilterChip(
+                        selected = filter == SongPickerFilter.WITHOUT_VECTOR,
+                        onClick = { filter = SongPickerFilter.WITHOUT_VECTOR },
+                        label = { Text("Sin vector", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentCoral,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                    FilterChip(
+                        selected = filter == SongPickerFilter.WITH_VECTOR,
+                        onClick = { filter = SongPickerFilter.WITH_VECTOR },
+                        label = { Text("Con vector", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentCoral,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            val currentSet = selectedUris.toHashSet()
+                            filteredTracks.forEach { t ->
+                                if (currentSet.add(t.uri)) {
+                                    selectedUris.add(t.uri)
+                                }
+                            }
+                        },
+                        enabled = filteredTracks.isNotEmpty()
+                    ) {
+                        Text("Seleccionar visibles (${filteredTracks.size})", fontSize = 11.5.sp, color = AccentCoral)
+                    }
+                    TextButton(
+                        onClick = { selectedUris.clear() },
+                        enabled = selectedUris.isNotEmpty()
+                    ) {
+                        Text("Limpiar", fontSize = 11.5.sp, color = TextSub)
+                    }
+                }
+
+                if (filteredTracks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No hay canciones que coincidan con el filtro.",
+                            fontSize = 13.sp,
+                            color = TextSub,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredTracks, key = { it.uri }) { track ->
+                            val isChecked = track.uri in selectedUris
+                            val hasVec = vectorStatusMap[track.uri] == true
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isChecked) AccentCoral.copy(alpha = 0.14f) else CardElevated,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isChecked) AccentCoral.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.06f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isChecked) selectedUris.remove(track.uri) else selectedUris.add(track.uri)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            if (checked) {
+                                                if (track.uri !in selectedUris) selectedUris.add(track.uri)
+                                            } else {
+                                                selectedUris.remove(track.uri)
+                                            }
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = AccentCoral,
+                                            checkmarkColor = Color.Black,
+                                            uncheckedColor = TextSub.copy(alpha = 0.6f)
+                                        )
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = track.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = track.artist,
+                                            fontSize = 11.5.sp,
+                                            color = TextSub,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (hasVec) Color(0xFF4CAF50).copy(alpha = 0.20f) else AccentCoral.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = if (hasVec) "Con vector" else "Sin vector",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (hasVec) Color(0xFFA5D6A7) else AccentCoral,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSub),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Cancelar", fontSize = 13.sp)
+                    }
+                    Button(
+                        onClick = { onConfirm(selectedUris.toSet()) },
+                        enabled = selectedUris.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentCoral,
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier.weight(1.4f)
+                    ) {
+                        Text(
+                            text = confirmLabel(selectedUris.size),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
     }
 }
