@@ -794,8 +794,6 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
     val TextPrimary = Color(0xFFFBF8F5)
     val TextSub = Color(0xCCDDD2C8)
 
-    var dragAmountY by remember { mutableStateOf(0f) }
-    var dragAmountX by remember { mutableStateOf(0f) }
     val coroutineScope = rememberCoroutineScope()
     val dragOffsetY = remember { Animatable(0f) }
     val debouncer = rememberDebouncer()
@@ -863,24 +861,40 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
+                var dragAmountX = 0f
+                var dragAmountY = 0f
+                var lockedAxis = 0 // 0 = none, 1 = vertical, 2 = horizontal
+                var allowHorizontalFromStart = false
+                val axisLockSlopPx = 16.dp.toPx()
+                val horizontalTriggerPx = 72.dp.toPx()
+                val verticalDismissPx = 110.dp.toPx()
+
                 detectDragGestures(
+                    onDragStart = { startOffset ->
+                        dragAmountX = 0f
+                        dragAmountY = 0f
+                        lockedAxis = 0
+                        // Deshabilitar cambio lateral si el gesto inicia en la zona superior (arriba / esquinas superiores)
+                        allowHorizontalFromStart = startOffset.y >= size.height * 0.18f
+                    },
                     onDragEnd = {
-                        val totalX = kotlin.math.abs(dragAmountX)
-                        val totalY = kotlin.math.abs(dragAmountY)
-                        val isHorizontal = totalX > totalY && totalX > 80f
-                        if (isHorizontal) {
-                            if (!viewModel.isRadioCalculatingNext) {
-                                debouncer.guard("navSwipe", 800L) {
-                                    if (dragAmountX > 100f) {
-                                        viewModel.previous()
-                                    } else if (dragAmountX < -100f) {
-                                        viewModel.next()
+                        if (lockedAxis == 2 && allowHorizontalFromStart) {
+                            val totalX = kotlin.math.abs(dragAmountX)
+                            val totalY = kotlin.math.abs(dragAmountY)
+                            if (totalX > horizontalTriggerPx && totalX > totalY * 1.3f) {
+                                if (!viewModel.isRadioCalculatingNext) {
+                                    debouncer.guard("navSwipe", 800L) {
+                                        if (dragAmountX > 0f) {
+                                            viewModel.previous()
+                                        } else {
+                                            viewModel.next()
+                                        }
                                     }
                                 }
                             }
                             coroutineScope.launch { dragOffsetY.animateTo(0f) }
                         } else {
-                            if (dragOffsetY.value > 250f) {
+                            if (dragOffsetY.value > verticalDismissPx) {
                                 navigator.pop()
                             } else {
                                 coroutineScope.launch { dragOffsetY.animateTo(0f) }
@@ -888,17 +902,34 @@ fun PlayerScreen(viewModel: PlayerViewModel, navigator: CustomNavigator) {
                         }
                         dragAmountX = 0f
                         dragAmountY = 0f
+                        lockedAxis = 0
+                        allowHorizontalFromStart = false
                     },
                     onDragCancel = {
                         coroutineScope.launch { dragOffsetY.animateTo(0f) }
                         dragAmountX = 0f
                         dragAmountY = 0f
+                        lockedAxis = 0
+                        allowHorizontalFromStart = false
                     },
                     onDrag = { change, dragAmountDelta ->
                         change.consume()
                         dragAmountX += dragAmountDelta.x
                         dragAmountY += dragAmountDelta.y
-                        if (dragAmountDelta.y > 0f || dragOffsetY.value > 0f) {
+
+                        if (lockedAxis == 0) {
+                            val absX = kotlin.math.abs(dragAmountX)
+                            val absY = kotlin.math.abs(dragAmountY)
+                            if (absX > axisLockSlopPx || absY > axisLockSlopPx) {
+                                lockedAxis = if (allowHorizontalFromStart && absX > absY * 1.4f) {
+                                    2 // horizontal (cambiar pista)
+                                } else {
+                                    1 // vertical (minimizar reproductor)
+                                }
+                            }
+                        }
+
+                        if (lockedAxis == 1 && (dragAmountDelta.y > 0f || dragOffsetY.value > 0f)) {
                             coroutineScope.launch {
                                 dragOffsetY.snapTo(maxOf(0f, dragOffsetY.value + dragAmountDelta.y))
                             }
