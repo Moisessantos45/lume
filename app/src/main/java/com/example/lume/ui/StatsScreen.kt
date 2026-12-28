@@ -6,10 +6,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,13 +22,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.lume.PlayerViewModel
 import com.example.lume.Track
 import com.example.lume.data.LyricsEntry
 import com.example.lume.data.MusicRepository
+import com.example.lume.data.VectorSearchManager
 import com.example.lume.util.SongIdGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -205,12 +214,17 @@ fun StatsScreen(viewModel: PlayerViewModel) {
             }
         }
     }
-    var lyricsImportMode by remember { mutableStateOf(false) } // true = Reemplazar
+    var lyricsImportMode by remember { mutableStateOf(false) } // true = Reemplazar todo
+    var pendingLyricsAllowedIds by remember { mutableStateOf<Set<String>?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }  // controla el diálogo
+    var showLyricsSongPicker by remember { mutableStateOf(false) }
+    var existingLyricsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val openLyricsFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
+        val selectedAllowedIds = pendingLyricsAllowedIds
+        pendingLyricsAllowedIds = null
         if (uri == null) return@rememberLauncherForActivityResult
         val replaceMode = lyricsImportMode
         scope.launch(Dispatchers.IO) {
@@ -248,16 +262,21 @@ fun StatsScreen(viewModel: PlayerViewModel) {
                     )
                 }
                 val repo = MusicRepository.get(context)
-                val result = repo.importLyrics(entries, replaceMode)
+                val result = if (selectedAllowedIds != null) {
+                    repo.replaceSelectedLyrics(entries, selectedAllowedIds)
+                } else {
+                    repo.importLyrics(entries, replaceMode)
+                }
                 withContext(Dispatchers.Main) {
-                    val msg = if (replaceMode) {
-                        "✅ Reemplazado: ${result.insertedOrUpdated} letras importadas"
-                    } else {
-                        if (result.ignored > 0) {
+                    val msg = when {
+                        selectedAllowedIds != null ->
+                            "✅ Reemplazo selectivo: ${result.insertedOrUpdated} letras actualizadas (${result.ignored} omitidas)"
+                        replaceMode ->
+                            "✅ Reemplazado: ${result.insertedOrUpdated} letras importadas"
+                        result.ignored > 0 ->
                             "✅ Fusionado: ${result.insertedOrUpdated} añadidas/actualizadas (${result.ignored} ya existían sin duplicar)"
-                        } else {
+                        else ->
                             "✅ Fusionado: ${result.insertedOrUpdated} letras importadas"
-                        }
                     }
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
@@ -273,40 +292,92 @@ fun StatsScreen(viewModel: PlayerViewModel) {
             onDismissRequest = { showImportDialog = false },
             title = { Text("Importar Letras", fontWeight = FontWeight.Bold, color = TextPrimary) },
             text = {
-                Text(
-                    "¿Cómo quieres importar el archivo?\n\n" +
-                    "• Reemplazar — borra todas las letras actuales e importa las nuevas.\n" +
-                    "• Fusionar — añade/actualiza las letras del archivo sin borrar las existentes.",
-                    color = TextSub
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showImportDialog = false
-                        lyricsImportMode = true // Reemplazar
-                        openLyricsFileLauncher.launch(arrayOf("application/json", "*/*"))
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))
-                ) {
-                    Text("Reemplazar", color = Color.White)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "¿Cómo quieres importar el archivo?\n\n" +
+                        "• Fusionar — añade/actualiza las letras del archivo sin borrar las existentes.\n" +
+                        "• Reemplazar elegidas — elige qué canciones reemplazar sin tocar el resto.\n" +
+                        "• Reemplazar todo — borra todas las letras actuales e importa las nuevas.",
+                        color = TextSub,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            showImportDialog = false
+                            scope.launch(Dispatchers.IO) {
+                                val ids = MusicRepository.get(context).getAllLyricsSongIds()
+                                withContext(Dispatchers.Main) {
+                                    existingLyricsIds = ids
+                                    showLyricsSongPicker = true
+                                }
+                            }
+                        },
+                        enabled = viewModel.playlist.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCoral),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Elegir canciones a reemplazar", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = {
+                            showImportDialog = false
+                            pendingLyricsAllowedIds = null
+                            lyricsImportMode = true // Reemplazar todo
+                            openLyricsFileLauncher.launch(arrayOf("application/json", "*/*"))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Reemplazar todo", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showImportDialog = false
+                            pendingLyricsAllowedIds = null
+                            lyricsImportMode = false // Fusionar
+                            openLyricsFileLauncher.launch(arrayOf("application/json", "*/*"))
+                        },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Fusionar")
+                    }
                 }
             },
+            confirmButton = {},
             dismissButton = {
-                OutlinedButton(
-                    onClick = {
-                        showImportDialog = false
-                        lyricsImportMode = false // Fusionar
-                        openLyricsFileLauncher.launch(arrayOf("application/json", "*/*"))
-                    },
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
-                ) {
-                    Text("Fusionar")
+                TextButton(onClick = { showImportDialog = false }) {
+                    Text("Cancelar", color = TextSub)
                 }
             },
             containerColor = Color(0xFF1E1719),
             shape = RoundedCornerShape(20.dp)
+        )
+    }
+
+    if (showLyricsSongPicker) {
+        LyricsSongSelectionDialog(
+            tracks = viewModel.playlist.toList(),
+            existingLyricsIds = existingLyricsIds,
+            onDismiss = { showLyricsSongPicker = false },
+            onConfirm = { pickedUris ->
+                showLyricsSongPicker = false
+                if (pickedUris.isNotEmpty()) {
+                    val selectedTracks = viewModel.playlist.filter { it.uri in pickedUris }
+                    val allowedIds = HashSet<String>(selectedTracks.size * 2)
+                    for (t in selectedTracks) {
+                        allowedIds.addAll(VectorSearchManager.getCandidateIdsForTrack(t))
+                    }
+                    pendingLyricsAllowedIds = allowedIds
+                    lyricsImportMode = true
+                    openLyricsFileLauncher.launch(arrayOf("application/json", "*/*"))
+                }
+            }
         )
     }
 
@@ -1075,5 +1146,317 @@ fun StatRow(label: String, value: String) {
             fontWeight = FontWeight.Bold,
             color = TextPrimary
         )
+    }
+}
+
+private enum class LyricsPickerFilter {
+    ALL,
+    WITH_LYRICS,
+    WITHOUT_LYRICS
+}
+
+@Composable
+private fun LyricsSongSelectionDialog(
+    tracks: List<Track>,
+    existingLyricsIds: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(LyricsPickerFilter.ALL) }
+    val selectedUris = remember { mutableStateListOf<String>() }
+
+    val lyricsStatusMap = remember(tracks, existingLyricsIds) {
+        tracks.associate { track ->
+            val hasLyrics = existingLyricsIds.isNotEmpty() &&
+                VectorSearchManager.getCandidateIdsForTrack(track).any { it in existingLyricsIds }
+            track.uri to hasLyrics
+        }
+    }
+
+    val filteredTracks = remember(tracks, searchQuery, filter, lyricsStatusMap) {
+        val q = searchQuery.trim().lowercase()
+        tracks.filter { track ->
+            val hasLyrics = lyricsStatusMap[track.uri] == true
+            val matchesFilter = when (filter) {
+                LyricsPickerFilter.ALL -> true
+                LyricsPickerFilter.WITH_LYRICS -> hasLyrics
+                LyricsPickerFilter.WITHOUT_LYRICS -> !hasLyrics
+            }
+            val matchesQuery = q.isEmpty() ||
+                track.title.lowercase().contains(q) ||
+                track.artist.lowercase().contains(q) ||
+                track.album.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF1E1719),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.84f)
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Elegir canciones a reemplazar",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "${selectedUris.size} seleccionada${if (selectedUris.size == 1) "" else "s"} de ${tracks.size}",
+                            fontSize = 11.5.sp,
+                            color = TextSub
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cerrar",
+                            tint = TextSub
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar por título, artista o álbum...", fontSize = 12.5.sp, color = TextSub.copy(alpha = 0.7f)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = TextSub,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Limpiar búsqueda",
+                                    tint = TextSub,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedBorderColor = AccentCoral,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                        cursorColor = AccentCoral
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = filter == LyricsPickerFilter.ALL,
+                        onClick = { filter = LyricsPickerFilter.ALL },
+                        label = { Text("Todas", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentCoral,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                    FilterChip(
+                        selected = filter == LyricsPickerFilter.WITH_LYRICS,
+                        onClick = { filter = LyricsPickerFilter.WITH_LYRICS },
+                        label = { Text("Con letra", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentCoral,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                    FilterChip(
+                        selected = filter == LyricsPickerFilter.WITHOUT_LYRICS,
+                        onClick = { filter = LyricsPickerFilter.WITHOUT_LYRICS },
+                        label = { Text("Sin letra", fontSize = 11.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentCoral,
+                            selectedLabelColor = Color.Black
+                        )
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            val currentSet = selectedUris.toHashSet()
+                            filteredTracks.forEach { t ->
+                                if (currentSet.add(t.uri)) {
+                                    selectedUris.add(t.uri)
+                                }
+                            }
+                        },
+                        enabled = filteredTracks.isNotEmpty()
+                    ) {
+                        Text("Seleccionar visibles (${filteredTracks.size})", fontSize = 11.5.sp, color = AccentCoral)
+                    }
+                    TextButton(
+                        onClick = { selectedUris.clear() },
+                        enabled = selectedUris.isNotEmpty()
+                    ) {
+                        Text("Limpiar", fontSize = 11.5.sp, color = TextSub)
+                    }
+                }
+
+                if (filteredTracks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No hay canciones que coincidan con el filtro.",
+                            fontSize = 13.sp,
+                            color = TextSub,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredTracks, key = { it.uri }) { track ->
+                            val isChecked = track.uri in selectedUris
+                            val hasLyrics = lyricsStatusMap[track.uri] == true
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isChecked) AccentCoral.copy(alpha = 0.14f) else DarkCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isChecked) AccentCoral.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.06f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isChecked) selectedUris.remove(track.uri) else selectedUris.add(track.uri)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            if (checked) {
+                                                if (track.uri !in selectedUris) selectedUris.add(track.uri)
+                                            } else {
+                                                selectedUris.remove(track.uri)
+                                            }
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = AccentCoral,
+                                            checkmarkColor = Color.Black,
+                                            uncheckedColor = TextSub.copy(alpha = 0.6f)
+                                        )
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = track.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = track.artist,
+                                            fontSize = 11.5.sp,
+                                            color = TextSub,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (hasLyrics) Color(0xFF4CAF50).copy(alpha = 0.20f) else AccentCoral.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = if (hasLyrics) "Con letra" else "Sin letra",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (hasLyrics) Color(0xFFA5D6A7) else AccentCoral,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSub),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Cancelar", fontSize = 13.sp)
+                    }
+                    Button(
+                        onClick = { onConfirm(selectedUris.toSet()) },
+                        enabled = selectedUris.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AccentCoral,
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier.weight(1.4f)
+                    ) {
+                        Text(
+                            text = "Elegir JSON (${selectedUris.size})",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
     }
 }

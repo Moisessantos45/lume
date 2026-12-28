@@ -134,6 +134,44 @@ data class LyricsImportResult(
     
     suspend fun getLyrics(songId: String): LyricsEntity? = lyricsDao.getById(songId)
 
+    suspend fun getAllLyricsSongIds(): Set<String> = lyricsDao.getAllSongIds().toHashSet()
+
+    /**
+     * Reemplaza/actualiza únicamente las letras cuyas songId estén en [allowedSongIds],
+     * sin borrar el resto de letras guardadas en la base de datos.
+     */
+    suspend fun replaceSelectedLyrics(
+        entries: List<LyricsEntry>,
+        allowedSongIds: Set<String>
+    ): LyricsImportResult {
+        val filtered = entries
+            .filter { it.songId in allowedSongIds }
+            .distinctBy { it.songId }
+
+        if (filtered.isEmpty()) {
+            return LyricsImportResult(
+                insertedOrUpdated = 0,
+                ignored = entries.size,
+                total = entries.size
+            )
+        }
+
+        val entities = filtered.map {
+            LyricsEntity(
+                songId       = it.songId,
+                plainLyrics  = it.plainLyrics,
+                syncedLyrics = it.syncedLyrics,
+                instrumental = it.instrumental
+            )
+        }
+        lyricsDao.upsertAll(entities)
+        return LyricsImportResult(
+            insertedOrUpdated = entities.size,
+            ignored = (entries.size - entities.size).coerceAtLeast(0),
+            total = entries.size
+        )
+    }
+
     /**
  * Importa letras en JSON: replace = true sobrescribe toda la tabla;
  * replace = false realiza un merge según isUpdate de cada entrada.

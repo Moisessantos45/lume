@@ -29,4 +29,7 @@ interface LyricsDao {
 
         @Query("SELECT COUNT(*) FROM lyrics")
     suspend fun count(): Int
+
+    @Query("SELECT songId FROM lyrics")
+    suspend fun getAllSongIds(): List<String>
 }
