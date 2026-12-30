@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -35,6 +36,7 @@ import com.example.lume.data.MusicRepository
 import com.example.lume.data.VectorSearchManager
 import com.example.lume.util.SongIdGenerator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -361,8 +363,9 @@ fun StatsScreen(viewModel: PlayerViewModel) {
     }
 
     if (showLyricsSongPicker) {
+        val tracksSnapshot = remember(viewModel.playlist.size) { viewModel.playlist.toList() }
         LyricsSongSelectionDialog(
-            tracks = viewModel.playlist.toList(),
+            tracks = tracksSnapshot,
             existingLyricsIds = existingLyricsIds,
             onDismiss = { showLyricsSongPicker = false },
             onConfirm = { pickedUris ->
@@ -1162,33 +1165,70 @@ private fun LyricsSongSelectionDialog(
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit
 ) {
+    val pageSize = 40
     var searchQuery by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(LyricsPickerFilter.ALL) }
-    val selectedUris = remember { mutableStateListOf<String>() }
+    var selectedUris by remember { mutableStateOf(emptySet<String>()) }
+    var lyricsStatusMap by remember(tracks, existingLyricsIds) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var isStatusReady by remember(tracks, existingLyricsIds) { mutableStateOf(existingLyricsIds.isEmpty()) }
+    var visibleCount by remember { mutableIntStateOf(pageSize) }
+    val listState = rememberLazyListState()
 
-    val lyricsStatusMap = remember(tracks, existingLyricsIds) {
-        tracks.associate { track ->
-            val hasLyrics = existingLyricsIds.isNotEmpty() &&
-                VectorSearchManager.getCandidateIdsForTrack(track).any { it in existingLyricsIds }
-            track.uri to hasLyrics
+    LaunchedEffect(tracks, existingLyricsIds) {
+        if (existingLyricsIds.isEmpty()) {
+            lyricsStatusMap = emptyMap()
+            isStatusReady = true
+        } else {
+            val computed = withContext(Dispatchers.Default) {
+                val map = HashMap<String, Boolean>(tracks.size)
+                for (track in tracks) {
+                    map[track.uri] = VectorSearchManager.hasAnyCandidateId(track, existingLyricsIds)
+                }
+                map
+            }
+            lyricsStatusMap = computed
+            isStatusReady = true
         }
     }
 
-    val filteredTracks = remember(tracks, searchQuery, filter, lyricsStatusMap) {
-        val q = searchQuery.trim().lowercase()
+    val filteredTracks = remember(tracks, searchQuery, filter, lyricsStatusMap, isStatusReady) {
+        val q = searchQuery.trim()
         tracks.filter { track ->
-            val hasLyrics = lyricsStatusMap[track.uri] == true
+            val hasLyrics = if (isStatusReady) {
+                lyricsStatusMap[track.uri] == true
+            } else {
+                track.songId.isNotBlank() && track.songId in existingLyricsIds
+            }
             val matchesFilter = when (filter) {
                 LyricsPickerFilter.ALL -> true
                 LyricsPickerFilter.WITH_LYRICS -> hasLyrics
                 LyricsPickerFilter.WITHOUT_LYRICS -> !hasLyrics
             }
             val matchesQuery = q.isEmpty() ||
-                track.title.lowercase().contains(q) ||
-                track.artist.lowercase().contains(q) ||
-                track.album.lowercase().contains(q)
+                track.title.contains(q, ignoreCase = true) ||
+                track.artist.contains(q, ignoreCase = true) ||
+                track.album.contains(q, ignoreCase = true)
             matchesFilter && matchesQuery
         }
+    }
+
+    LaunchedEffect(searchQuery, filter) {
+        visibleCount = pageSize
+        listState.scrollToItem(0)
+    }
+
+    val pagedTracks = remember(filteredTracks, visibleCount) {
+        if (filteredTracks.size <= visibleCount) filteredTracks else filteredTracks.subList(0, visibleCount)
+    }
+
+    LaunchedEffect(listState, filteredTracks.size) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                if (lastVisible >= visibleCount - 10 && visibleCount < filteredTracks.size) {
+                    visibleCount = (visibleCount + pageSize).coerceAtMost(filteredTracks.size)
+                }
+            }
     }
 
     Dialog(
@@ -1313,26 +1353,34 @@ private fun LyricsSongSelectionDialog(
                 ) {
                     TextButton(
                         onClick = {
-                            val currentSet = selectedUris.toHashSet()
-                            filteredTracks.forEach { t ->
-                                if (currentSet.add(t.uri)) {
-                                    selectedUris.add(t.uri)
-                                }
-                            }
+                            selectedUris = selectedUris + filteredTracks.map { it.uri }
                         },
                         enabled = filteredTracks.isNotEmpty()
                     ) {
                         Text("Seleccionar visibles (${filteredTracks.size})", fontSize = 11.5.sp, color = AccentCoral)
                     }
                     TextButton(
-                        onClick = { selectedUris.clear() },
+                        onClick = { selectedUris = emptySet() },
                         enabled = selectedUris.isNotEmpty()
                     ) {
                         Text("Limpiar", fontSize = 11.5.sp, color = TextSub)
                     }
                 }
 
-                if (filteredTracks.isEmpty()) {
+                if (!isStatusReady && filter != LyricsPickerFilter.ALL) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = AccentCoral,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                } else if (filteredTracks.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1348,14 +1396,19 @@ private fun LyricsSongSelectionDialog(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(filteredTracks, key = { it.uri }) { track ->
+                        items(pagedTracks, key = { it.uri }) { track ->
                             val isChecked = track.uri in selectedUris
-                            val hasLyrics = lyricsStatusMap[track.uri] == true
+                            val hasLyrics = if (isStatusReady) {
+                                lyricsStatusMap[track.uri] == true
+                            } else {
+                                track.songId.isNotBlank() && track.songId in existingLyricsIds
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isChecked) AccentCoral.copy(alpha = 0.14f) else DarkCard,
@@ -1366,7 +1419,7 @@ private fun LyricsSongSelectionDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        if (isChecked) selectedUris.remove(track.uri) else selectedUris.add(track.uri)
+                                        selectedUris = if (isChecked) selectedUris - track.uri else selectedUris + track.uri
                                     }
                             ) {
                                 Row(
@@ -1379,11 +1432,7 @@ private fun LyricsSongSelectionDialog(
                                     Checkbox(
                                         checked = isChecked,
                                         onCheckedChange = { checked ->
-                                            if (checked) {
-                                                if (track.uri !in selectedUris) selectedUris.add(track.uri)
-                                            } else {
-                                                selectedUris.remove(track.uri)
-                                            }
+                                            selectedUris = if (checked) selectedUris + track.uri else selectedUris - track.uri
                                         },
                                         colors = CheckboxDefaults.colors(
                                             checkedColor = AccentCoral,
@@ -1423,6 +1472,22 @@ private fun LyricsSongSelectionDialog(
                                 }
                             }
                         }
+                        if (pagedTracks.size < filteredTracks.size) {
+                            item(key = "lyrics_load_more_footer") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Mostrando ${pagedTracks.size} de ${filteredTracks.size} canciones...",
+                                        fontSize = 11.sp,
+                                        color = TextSub
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1440,7 +1505,7 @@ private fun LyricsSongSelectionDialog(
                         Text("Cancelar", fontSize = 13.sp)
                     }
                     Button(
-                        onClick = { onConfirm(selectedUris.toSet()) },
+                        onClick = { onConfirm(selectedUris) },
                         enabled = selectedUris.isNotEmpty(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(

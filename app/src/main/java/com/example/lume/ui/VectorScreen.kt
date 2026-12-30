@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +50,7 @@ import com.example.lume.data.VectorSearchManager
 import com.example.lume.data.VectorStats
 import com.example.lume.util.SongIdGenerator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,9 +88,7 @@ private enum class SongPickerFilter {
 }
 
 private fun trackHasVector(track: Track, existingVectorIds: Set<String>): Boolean {
-    if (existingVectorIds.isEmpty()) return false
-    val candidateIds = VectorSearchManager.getCandidateIdsForTrack(track)
-    return candidateIds.any { it in existingVectorIds }
+    return VectorSearchManager.hasAnyCandidateId(track, existingVectorIds)
 }
 
 @Composable
@@ -1227,8 +1227,9 @@ fun VectorScreen(
 
     val activePickerTarget = songPickerTarget
     if (activePickerTarget != null) {
+        val tracksSnapshot = remember(viewModel.playlist.size) { viewModel.playlist.toList() }
         SongVectorSelectionDialog(
-            tracks = viewModel.playlist.toList(),
+            tracks = tracksSnapshot,
             existingVectorIds = existingVectorIds,
             initialSelectedUris = if (activePickerTarget == SongPickerTarget.API) selectedApiUris else emptySet(),
             title = if (activePickerTarget == SongPickerTarget.API) {
@@ -1274,29 +1275,70 @@ private fun SongVectorSelectionDialog(
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit
 ) {
+    val pageSize = 40
     var searchQuery by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(SongPickerFilter.ALL) }
-    val selectedUris = remember { mutableStateListOf<String>().apply { addAll(initialSelectedUris) } }
+    var selectedUris by remember { mutableStateOf(initialSelectedUris) }
+    var vectorStatusMap by remember(tracks, existingVectorIds) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var isStatusReady by remember(tracks, existingVectorIds) { mutableStateOf(existingVectorIds.isEmpty()) }
+    var visibleCount by remember { mutableIntStateOf(pageSize) }
+    val listState = rememberLazyListState()
 
-    val vectorStatusMap = remember(tracks, existingVectorIds) {
-        tracks.associate { it.uri to trackHasVector(it, existingVectorIds) }
+    LaunchedEffect(tracks, existingVectorIds) {
+        if (existingVectorIds.isEmpty()) {
+            vectorStatusMap = emptyMap()
+            isStatusReady = true
+        } else {
+            val computed = withContext(Dispatchers.Default) {
+                val map = HashMap<String, Boolean>(tracks.size)
+                for (track in tracks) {
+                    map[track.uri] = trackHasVector(track, existingVectorIds)
+                }
+                map
+            }
+            vectorStatusMap = computed
+            isStatusReady = true
+        }
     }
 
-    val filteredTracks = remember(tracks, searchQuery, filter, vectorStatusMap) {
-        val q = searchQuery.trim().lowercase()
+    val filteredTracks = remember(tracks, searchQuery, filter, vectorStatusMap, isStatusReady) {
+        val q = searchQuery.trim()
         tracks.filter { track ->
-            val hasVec = vectorStatusMap[track.uri] == true
+            val hasVec = if (isStatusReady) {
+                vectorStatusMap[track.uri] == true
+            } else {
+                track.songId.isNotBlank() && track.songId in existingVectorIds
+            }
             val matchesFilter = when (filter) {
                 SongPickerFilter.ALL -> true
                 SongPickerFilter.WITHOUT_VECTOR -> !hasVec
                 SongPickerFilter.WITH_VECTOR -> hasVec
             }
             val matchesQuery = q.isEmpty() ||
-                track.title.lowercase().contains(q) ||
-                track.artist.lowercase().contains(q) ||
-                track.album.lowercase().contains(q)
+                track.title.contains(q, ignoreCase = true) ||
+                track.artist.contains(q, ignoreCase = true) ||
+                track.album.contains(q, ignoreCase = true)
             matchesFilter && matchesQuery
         }
+    }
+
+    LaunchedEffect(searchQuery, filter) {
+        visibleCount = pageSize
+        listState.scrollToItem(0)
+    }
+
+    val pagedTracks = remember(filteredTracks, visibleCount) {
+        if (filteredTracks.size <= visibleCount) filteredTracks else filteredTracks.subList(0, visibleCount)
+    }
+
+    LaunchedEffect(listState, filteredTracks.size) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                if (lastVisible >= visibleCount - 10 && visibleCount < filteredTracks.size) {
+                    visibleCount = (visibleCount + pageSize).coerceAtMost(filteredTracks.size)
+                }
+            }
     }
 
     Dialog(
@@ -1421,26 +1463,34 @@ private fun SongVectorSelectionDialog(
                 ) {
                     TextButton(
                         onClick = {
-                            val currentSet = selectedUris.toHashSet()
-                            filteredTracks.forEach { t ->
-                                if (currentSet.add(t.uri)) {
-                                    selectedUris.add(t.uri)
-                                }
-                            }
+                            selectedUris = selectedUris + filteredTracks.map { it.uri }
                         },
                         enabled = filteredTracks.isNotEmpty()
                     ) {
                         Text("Seleccionar visibles (${filteredTracks.size})", fontSize = 11.5.sp, color = AccentCoral)
                     }
                     TextButton(
-                        onClick = { selectedUris.clear() },
+                        onClick = { selectedUris = emptySet() },
                         enabled = selectedUris.isNotEmpty()
                     ) {
                         Text("Limpiar", fontSize = 11.5.sp, color = TextSub)
                     }
                 }
 
-                if (filteredTracks.isEmpty()) {
+                if (!isStatusReady && filter != SongPickerFilter.ALL) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = AccentCoral,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                } else if (filteredTracks.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1456,14 +1506,19 @@ private fun SongVectorSelectionDialog(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(filteredTracks, key = { it.uri }) { track ->
+                        items(pagedTracks, key = { it.uri }) { track ->
                             val isChecked = track.uri in selectedUris
-                            val hasVec = vectorStatusMap[track.uri] == true
+                            val hasVec = if (isStatusReady) {
+                                vectorStatusMap[track.uri] == true
+                            } else {
+                                track.songId.isNotBlank() && track.songId in existingVectorIds
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isChecked) AccentCoral.copy(alpha = 0.14f) else CardElevated,
@@ -1474,7 +1529,7 @@ private fun SongVectorSelectionDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        if (isChecked) selectedUris.remove(track.uri) else selectedUris.add(track.uri)
+                                        selectedUris = if (isChecked) selectedUris - track.uri else selectedUris + track.uri
                                     }
                             ) {
                                 Row(
@@ -1487,11 +1542,7 @@ private fun SongVectorSelectionDialog(
                                     Checkbox(
                                         checked = isChecked,
                                         onCheckedChange = { checked ->
-                                            if (checked) {
-                                                if (track.uri !in selectedUris) selectedUris.add(track.uri)
-                                            } else {
-                                                selectedUris.remove(track.uri)
-                                            }
+                                            selectedUris = if (checked) selectedUris + track.uri else selectedUris - track.uri
                                         },
                                         colors = CheckboxDefaults.colors(
                                             checkedColor = AccentCoral,
@@ -1531,6 +1582,22 @@ private fun SongVectorSelectionDialog(
                                 }
                             }
                         }
+                        if (pagedTracks.size < filteredTracks.size) {
+                            item(key = "vector_load_more_footer") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Mostrando ${pagedTracks.size} de ${filteredTracks.size} canciones...",
+                                        fontSize = 11.sp,
+                                        color = TextSub
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1548,7 +1615,7 @@ private fun SongVectorSelectionDialog(
                         Text("Cancelar", fontSize = 13.sp)
                     }
                     Button(
-                        onClick = { onConfirm(selectedUris.toSet()) },
+                        onClick = { onConfirm(selectedUris) },
                         enabled = selectedUris.isNotEmpty(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(

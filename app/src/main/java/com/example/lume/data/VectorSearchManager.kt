@@ -596,6 +596,21 @@ object VectorSearchManager {
         isCacheLoaded = false
     }
 
+    private val REGEX_PARENS = Regex("""\s*[\(\[\{].*?[\)\]\}]""")
+    private val REGEX_TRACK_NUM = Regex("^[0-9]+[.\\s-]+")
+    private val REGEX_FEAT = Regex("""(?i)\s+(feat\.?|ft\.?|featuring)\s+.*""")
+    private val TITLE_SEPARATORS = listOf(" - ", " – ", " — ", " _ ")
+
+    /**
+     * Comprobación rápida de pertenencia contra un conjunto de IDs:
+     * evita calcular regex/SHA-256 si el songId persistido ya coincide.
+     */
+    fun hasAnyCandidateId(track: Track, existingIds: Set<String>): Boolean {
+        if (existingIds.isEmpty()) return false
+        if (track.songId.isNotBlank() && track.songId in existingIds) return true
+        return getCandidateIdsForTrack(track).any { it in existingIds }
+    }
+
     /**
      * Genera una lista ordenada de IDs candidatos para una canción para garantizar coincidencia
      * resiliente (ej. con o sin número de pista "01 - ", con o sin texto entre paréntesis "(Remastered)",
@@ -618,25 +633,25 @@ object VectorSearchManager {
         }
 
         // 3. Título sin texto entre paréntesis o corchetes (ej. "Believer (Official Audio)" -> "Believer")
-        val cleanNoParens = track.title.replace(Regex("""\s*[\(\[\{].*?[\)\]\}]"""), "").trim()
+        val cleanNoParens = track.title.replace(REGEX_PARENS, "").trim()
         if (cleanNoParens.isNotBlank() && cleanNoParens != track.title) {
             ids.add(SongIdGenerator.generate(track.artist, cleanNoParens))
         }
 
         // 3. Título sin prefijo numérico de pista (ej. "01 - Believer", "01. Believer", "1 Believer")
-        val cleanNoTrackNum = track.title.replace(Regex("^[0-9]+[.\\s-]+"), "").trim()
+        val cleanNoTrackNum = track.title.replace(REGEX_TRACK_NUM, "").trim()
         if (cleanNoTrackNum.isNotBlank() && cleanNoTrackNum != track.title) {
             ids.add(SongIdGenerator.generate(track.artist, cleanNoTrackNum))
         }
 
         // 4. Combinado: sin número de pista Y sin paréntesis
-        val cleanBoth = cleanNoTrackNum.replace(Regex("""\s*[\(\[\{].*?[\)\]\}]"""), "").trim()
+        val cleanBoth = cleanNoTrackNum.replace(REGEX_PARENS, "").trim()
         if (cleanBoth.isNotBlank() && cleanBoth != track.title) {
             ids.add(SongIdGenerator.generate(track.artist, cleanBoth))
         }
 
         // 5. Artista sin colaboraciones "feat." / "ft." (ej. "Eminem feat. Rihanna" -> "Eminem")
-        val cleanArtistNoFeat = track.artist.replace(Regex("""(?i)\s+(feat\.?|ft\.?|featuring)\s+.*"""), "").trim()
+        val cleanArtistNoFeat = track.artist.replace(REGEX_FEAT, "").trim()
         if (cleanArtistNoFeat.isNotBlank() && cleanArtistNoFeat != track.artist) {
             ids.add(SongIdGenerator.generate(cleanArtistNoFeat, track.title))
             if (cleanBoth.isNotBlank()) {
@@ -645,8 +660,7 @@ object VectorSearchManager {
         }
 
         // 6. Si el título contiene " - ", intentar separar como "Artista - Título"
-        val sepList = listOf(" - ", " – ", " — ", " _ ")
-        for (sep in sepList) {
+        for (sep in TITLE_SEPARATORS) {
             if (track.title.contains(sep)) {
                 val parts = track.title.split(sep, limit = 2)
                 if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
@@ -660,8 +674,8 @@ object VectorSearchManager {
         try {
             val fileName = android.net.Uri.parse(track.uri).lastPathSegment?.substringAfterLast("/")?.substringBeforeLast(".") ?: ""
             if (fileName.isNotBlank()) {
-                val fileNoNum = fileName.replace(Regex("^[0-9]+[.\\s-]+"), "").trim()
-                for (sep in sepList) {
+                val fileNoNum = fileName.replace(REGEX_TRACK_NUM, "").trim()
+                for (sep in TITLE_SEPARATORS) {
                     if (fileNoNum.contains(sep)) {
                         val parts = fileNoNum.split(sep, limit = 2)
                         if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
