@@ -1,15 +1,23 @@
 package com.example.lume.services
 
 import android.app.PendingIntent
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -88,15 +96,20 @@ class PlaybackService : MediaSessionService() {
         private val initLock = Object()
         private var initStarted = false
         private var initComplete = false
-        private const val HEADSET_RESUME_DELAY_MS = 450L
+        private const val TAG = "PlaybackService"
+        private const val HEADSET_RESUME_DELAY_MS = 600L
+        private const val BLUETOOTH_ACL_RESUME_DELAY_MS = 1200L
+        private const val RECENT_PLAYING_WINDOW_MS = 3500L
     }
 
     private var mediaSession: MediaSession? = null
     private var audioManager: AudioManager? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var headsetBroadcastReceiver: BroadcastReceiver? = null
     private var headsetResumePlayerListener: Player.Listener? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pausedByHeadsetDisconnect = false
+    private var lastPlayingTimestampMs = 0L
     private var pendingResumeRunnable: Runnable? = null
 
     override fun onCreate() {
@@ -165,9 +178,23 @@ class PlaybackService : MediaSessionService() {
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                     device.type == AudioDeviceInfo.TYPE_HEARING_AID) ||
                     (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+                        (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
             }
         }
+    }
+
+    private fun wasPlayingRecently(player: ExoPlayer): Boolean {
+        if (player.isPlaying || player.playWhenReady) return true
+        if (lastPlayingTimestampMs <= 0L) return false
+        return (SystemClock.elapsedRealtime() - lastPlayingTimestampMs) <= RECENT_PLAYING_WINDOW_MS
+    }
+
+    private fun markPausedByHeadsetDisconnect(player: ExoPlayer, source: String) {
+        if (player.currentMediaItem == null || player.playbackState == Player.STATE_ENDED) return
+        pausedByHeadsetDisconnect = true
+        cancelPendingHeadsetResume()
+        Log.d(TAG, "Marked pausedByHeadsetDisconnect=true (source=$source)")
     }
 
     private fun cancelPendingHeadsetResume() {
@@ -175,14 +202,20 @@ class PlaybackService : MediaSessionService() {
         pendingResumeRunnable = null
     }
 
-    private fun scheduleHeadsetResume(player: ExoPlayer, am: AudioManager) {
+    private fun scheduleHeadsetResume(
+        player: ExoPlayer,
+        am: AudioManager,
+        source: String,
+        delayMs: Long = HEADSET_RESUME_DELAY_MS
+    ) {
         cancelPendingHeadsetResume()
+        Log.d(TAG, "Scheduling headset resume in ${delayMs}ms (source=$source)")
         val runnable = Runnable {
             pendingResumeRunnable = null
             if (!pausedByHeadsetDisconnect) return@Runnable
             if (playerInstance !== player) return@Runnable
-            if (am.mode != AudioManager.MODE_NORMAL || am.isMusicActive) {
-                pausedByHeadsetDisconnect = false
+            if (am.mode != AudioManager.MODE_NORMAL) {
+                Log.d(TAG, "Skipping headset resume: audio mode=${am.mode}")
                 return@Runnable
             }
             if (player.currentMediaItem == null || player.playbackState == Player.STATE_ENDED) {
@@ -194,11 +227,12 @@ class PlaybackService : MediaSessionService() {
                 if (player.playbackState == Player.STATE_IDLE) {
                     player.prepare()
                 }
+                Log.d(TAG, "Auto-resuming playback after headset reconnect (source=$source)")
                 player.play()
             }
         }
         pendingResumeRunnable = runnable
-        mainHandler.postDelayed(runnable, HEADSET_RESUME_DELAY_MS)
+        mainHandler.postDelayed(runnable, delayMs)
     }
 
     private fun setupHeadsetAutoResume(player: ExoPlayer) {
@@ -206,15 +240,20 @@ class PlaybackService : MediaSessionService() {
         audioManager = am
 
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                lastPlayingTimestampMs = SystemClock.elapsedRealtime()
+                if (isPlaying) {
+                    pausedByHeadsetDisconnect = false
+                    cancelPendingHeadsetResume()
+                }
+            }
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady &&
-                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY &&
-                    player.currentMediaItem != null &&
-                    player.playbackState != Player.STATE_ENDED
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
                 ) {
-                    pausedByHeadsetDisconnect = true
-                    cancelPendingHeadsetResume()
-                } else if (playWhenReady || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    markPausedByHeadsetDisconnect(player, "exo_noisy")
+                } else if (playWhenReady) {
                     pausedByHeadsetDisconnect = false
                     cancelPendingHeadsetResume()
                 }
@@ -227,17 +266,81 @@ class PlaybackService : MediaSessionService() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
                 if (!pausedByHeadsetDisconnect) return
                 if (addedDevices.none { isHeadsetOutputDevice(it) }) return
-                scheduleHeadsetResume(player, am)
+                scheduleHeadsetResume(player, am, "audio_device_added")
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-                if (removedDevices.any { isHeadsetOutputDevice(it) }) {
-                    cancelPendingHeadsetResume()
+                if (removedDevices.none { isHeadsetOutputDevice(it) }) return
+                cancelPendingHeadsetResume()
+                if (wasPlayingRecently(player)) {
+                    markPausedByHeadsetDisconnect(player, "audio_device_removed")
                 }
             }
         }
         audioDeviceCallback = callback
         am.registerAudioDeviceCallback(callback, mainHandler)
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val action = intent?.action ?: return
+                when (action) {
+                    AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                        if (wasPlayingRecently(player)) {
+                            markPausedByHeadsetDisconnect(player, "broadcast_noisy")
+                        }
+                    }
+                    BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
+                        val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                        if (state == BluetoothProfile.STATE_DISCONNECTED ||
+                            state == BluetoothProfile.STATE_DISCONNECTING
+                        ) {
+                            cancelPendingHeadsetResume()
+                            if (wasPlayingRecently(player)) {
+                                markPausedByHeadsetDisconnect(player, "bt_a2dp_disconnected")
+                            }
+                        } else if (state == BluetoothProfile.STATE_CONNECTED && pausedByHeadsetDisconnect) {
+                            scheduleHeadsetResume(player, am, "bt_a2dp_connected")
+                        }
+                    }
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                        cancelPendingHeadsetResume()
+                        if (wasPlayingRecently(player)) {
+                            markPausedByHeadsetDisconnect(player, "bt_acl_disconnected")
+                        }
+                    }
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        if (pausedByHeadsetDisconnect && pendingResumeRunnable == null) {
+                            scheduleHeadsetResume(
+                                player,
+                                am,
+                                "bt_acl_connected",
+                                delayMs = BLUETOOTH_ACL_RESUME_DELAY_MS
+                            )
+                        }
+                    }
+                    Intent.ACTION_HEADSET_PLUG -> {
+                        val state = intent.getIntExtra("state", -1)
+                        if (state == 0) {
+                            cancelPendingHeadsetResume()
+                            if (wasPlayingRecently(player)) {
+                                markPausedByHeadsetDisconnect(player, "wired_unplugged")
+                            }
+                        } else if (state == 1 && pausedByHeadsetDisconnect) {
+                            scheduleHeadsetResume(player, am, "wired_plugged")
+                        }
+                    }
+                }
+            }
+        }
+        headsetBroadcastReceiver = receiver
+        val filter = IntentFilter().apply {
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(Intent.ACTION_HEADSET_PLUG)
+        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -251,6 +354,12 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         cancelPendingHeadsetResume()
         pausedByHeadsetDisconnect = false
+        headsetBroadcastReceiver?.let { receiver ->
+            try {
+                unregisterReceiver(receiver)
+            } catch (_: Exception) {}
+        }
+        headsetBroadcastReceiver = null
         audioDeviceCallback?.let { cb ->
             try {
                 audioManager?.unregisterAudioDeviceCallback(cb)

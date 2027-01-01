@@ -1904,6 +1904,14 @@ class MainActivity : ComponentActivity() {
             ) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+    }
+
     override fun onStart() {
         super.onStart()
         lifecycleScope.launch(Dispatchers.IO) {
@@ -1928,13 +1936,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
+    private val runtimePermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val notifGranted = results[Manifest.permission.POST_NOTIFICATIONS] == true
+        if (notifGranted) {
             checkAppUpdateAndNotify()
-        } else {
+        } else if (results.containsKey(Manifest.permission.POST_NOTIFICATIONS)) {
             Log.w(TAG, "POST_NOTIFICATIONS permission denied; update notifications disabled")
+        }
+        if (results.containsKey(Manifest.permission.BLUETOOTH_CONNECT)) {
+            val btGranted = results[Manifest.permission.BLUETOOTH_CONNECT] == true
+            Log.d(TAG, "BLUETOOTH_CONNECT permission granted=$btGranted")
         }
     }
 
@@ -1983,8 +1996,15 @@ class MainActivity : ComponentActivity() {
             com.example.lume.util.UpdateManager.cleanupPendingApks(applicationContext)
         }
 
+        val missingPermissions = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            missingPermissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothConnectPermission()) {
+            missingPermissions.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (missingPermissions.isNotEmpty()) {
+            runtimePermissionsLauncher.launch(missingPermissions.toTypedArray())
         }
 
         setContent {
