@@ -220,7 +220,69 @@ fun StatsScreen(viewModel: PlayerViewModel) {
     var pendingLyricsAllowedIds by remember { mutableStateOf<Set<String>?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }  // controla el diálogo
     var showLyricsSongPicker by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showExportSongPicker by remember { mutableStateOf(false) }
     var existingLyricsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    fun startLibraryExport(selectedUris: Set<String>? = null) {
+        if (isExporting) return
+        isExporting = true
+        exportProgress = 0
+        scope.launch(Dispatchers.IO) {
+            val exportCounts = mutableMapOf<String, Int>()
+            try {
+                val raw = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
+                    .getString("song_play_counts", null)
+                if (raw != null) {
+                    val counts = JSONObject(raw)
+                    counts.keys().forEach { k -> exportCounts[k] = counts.optInt(k, 0) }
+                }
+            } catch (_: Exception) {}
+            val rawSnapshot = viewModel.playlist.toList()
+            val snapshot = com.example.lume.util.SongIdGenerator.assignUniqueSongIds(rawSnapshot)
+            if (rawSnapshot.any { it.songId.isBlank() }) {
+                withContext(Dispatchers.Main) {
+                    viewModel.playlist.clear()
+                    viewModel.playlist.addAll(snapshot)
+                }
+            }
+            val tracksToExport = if (selectedUris != null) {
+                snapshot.filter { it.uri in selectedUris }
+            } else {
+                snapshot
+            }
+            if (tracksToExport.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    isExporting = false
+                }
+                return@launch
+            }
+            try {
+                withContext(Dispatchers.Main) {
+                    exportTotal = tracksToExport.size
+                    exportProgress = 0
+                }
+                logMetadataDiagnostics(context, tracksToExport)
+                val json = buildLibraryJson(context, tracksToExport, exportCounts) { done ->
+                    exportProgress = done
+                }
+                withContext(Dispatchers.Main) {
+                    pendingJsonContent = json
+                    isExporting = false
+                    val timestamp = java.text.SimpleDateFormat(
+                        "yyyyMMdd_HHmmss",
+                        java.util.Locale.getDefault()
+                    ).format(java.util.Date())
+                    createDocumentLauncher.launch("lume_library_$timestamp.json")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    isExporting = false
+                    snackbarHostState.showSnackbar("❌ Error al exportar: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
 
     val openLyricsFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -362,11 +424,88 @@ fun StatsScreen(viewModel: PlayerViewModel) {
         )
     }
 
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = { Text("Exportar Biblioteca", fontWeight = FontWeight.Bold, color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "¿Qué canciones deseas incluir en el archivo JSON?\n\n" +
+                        "• Elegir canciones — procesa y exporta solo las canciones que selecciones (más rápido).\n" +
+                        "• Toda la biblioteca — exporta todas las canciones (${viewModel.playlist.size}).",
+                        color = TextSub,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            showExportDialog = false
+                            scope.launch(Dispatchers.IO) {
+                                val ids = MusicRepository.get(context).getAllLyricsSongIds()
+                                withContext(Dispatchers.Main) {
+                                    existingLyricsIds = ids
+                                    showExportSongPicker = true
+                                }
+                            }
+                        },
+                        enabled = viewModel.playlist.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCoral),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Elegir canciones a exportar", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showExportDialog = false
+                            startLibraryExport(selectedUris = null)
+                        },
+                        enabled = viewModel.playlist.isNotEmpty(),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Exportar toda la biblioteca")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) {
+                    Text("Cancelar", color = TextSub)
+                }
+            },
+            containerColor = Color(0xFF1E1719),
+            shape = RoundedCornerShape(20.dp)
+        )
+    }
+
+    if (showExportSongPicker) {
+        val tracksSnapshot = remember(viewModel.playlist.size) { viewModel.playlist.toList() }
+        LyricsSongSelectionDialog(
+            tracks = tracksSnapshot,
+            existingLyricsIds = existingLyricsIds,
+            title = "Elegir canciones a exportar",
+            confirmLabel = { count -> "Exportar ($count)" },
+            onDismiss = { showExportSongPicker = false },
+            onConfirm = { pickedUris ->
+                showExportSongPicker = false
+                if (pickedUris.isNotEmpty()) {
+                    startLibraryExport(selectedUris = pickedUris)
+                }
+            }
+        )
+    }
+
     if (showLyricsSongPicker) {
         val tracksSnapshot = remember(viewModel.playlist.size) { viewModel.playlist.toList() }
         LyricsSongSelectionDialog(
             tracks = tracksSnapshot,
             existingLyricsIds = existingLyricsIds,
+            title = "Elegir canciones a reemplazar",
+            confirmLabel = { count -> "Elegir JSON ($count)" },
             onDismiss = { showLyricsSongPicker = false },
             onConfirm = { pickedUris ->
                 showLyricsSongPicker = false
@@ -928,51 +1067,7 @@ fun StatsScreen(viewModel: PlayerViewModel) {
                     Button(
                         onClick = {
                             if (isExporting) return@Button
-                            isExporting = true
-                            exportProgress = 0
-                            scope.launch(Dispatchers.IO) {
-                                val exportCounts = mutableMapOf<String, Int>()
-                                try {
-                                    val raw = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
-                                        .getString("song_play_counts", null)
-                                    if (raw != null) {
-                                        val counts = JSONObject(raw)
-                                        counts.keys().forEach { k -> exportCounts[k] = counts.optInt(k, 0) }
-                                    }
-                                } catch (e: Exception) {}
-                                val rawSnapshot = viewModel.playlist.toList()
-                                val snapshot = com.example.lume.util.SongIdGenerator.assignUniqueSongIds(rawSnapshot)
-                                if (rawSnapshot.any { it.songId.isBlank() }) {
-                                    withContext(Dispatchers.Main) {
-                                        viewModel.playlist.clear()
-                                        viewModel.playlist.addAll(snapshot)
-                                    }
-                                }
-                                try {
-                                    withContext(Dispatchers.Main) {
-                                        exportTotal = snapshot.size
-                                        exportProgress = 0
-                                    }
-                                    logMetadataDiagnostics(context, snapshot)
-                                    val json = buildLibraryJson(context, snapshot, exportCounts) { done ->
-                                        exportProgress = done
-                                    }
-                                    withContext(Dispatchers.Main) {
-                                        pendingJsonContent = json
-                                        isExporting = false
-                                        val timestamp = java.text.SimpleDateFormat(
-                                            "yyyyMMdd_HHmmss",
-                                            java.util.Locale.getDefault()
-                                        ).format(java.util.Date())
-                                        createDocumentLauncher.launch("lume_library_$timestamp.json")
-                                    }
-                                } catch (e: Exception) {
-                                    withContext(Dispatchers.Main) {
-                                        isExporting = false
-                                        snackbarHostState.showSnackbar("❌ Error al exportar: ${e.localizedMessage}")
-                                    }
-                                }
-                            }
+                            showExportDialog = true
                         },
                         enabled = !isExporting,
                         modifier = Modifier.fillMaxWidth(),
@@ -1162,6 +1257,8 @@ private enum class LyricsPickerFilter {
 private fun LyricsSongSelectionDialog(
     tracks: List<Track>,
     existingLyricsIds: Set<String>,
+    title: String = "Elegir canciones a reemplazar",
+    confirmLabel: (Int) -> String = { count -> "Elegir JSON ($count)" },
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit
 ) {
@@ -1257,7 +1354,7 @@ private fun LyricsSongSelectionDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Elegir canciones a reemplazar",
+                            text = title,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
@@ -1515,7 +1612,7 @@ private fun LyricsSongSelectionDialog(
                         modifier = Modifier.weight(1.4f)
                     ) {
                         Text(
-                            text = "Elegir JSON (${selectedUris.size})",
+                            text = confirmLabel(selectedUris.size),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
