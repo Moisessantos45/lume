@@ -12,15 +12,17 @@ import androidx.room.RoomDatabase
         PlaylistEntity::class,
         PlaylistTrackEntity::class,
         LyricsEntity::class,
-        EmbeddingEntity::class
+        EmbeddingEntity::class,
+        PlayHistoryEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
     abstract fun lyricsDao(): LyricsDao
     abstract fun embeddingDao(): EmbeddingDao
+    abstract fun playHistoryDao(): PlayHistoryDao
 
     companion object {
         @Volatile
@@ -110,6 +112,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS play_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        trackUri TEXT NOT NULL,
+                        songId TEXT NOT NULL DEFAULT '',
+                        playedAtMs INTEGER NOT NULL,
+                        hourOfDay INTEGER NOT NULL,
+                        listenedMs INTEGER NOT NULL,
+                        playCount INTEGER NOT NULL DEFAULT 1
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_play_history_playedAtMs ON play_history(playedAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_play_history_trackUri ON play_history(trackUri)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_play_history_songId ON play_history(songId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_play_history_hourOfDay ON play_history(hourOfDay)")
+            }
+        }
+
         fun get(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -117,7 +141,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "lume.db"
                 )
-                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigration()
                 .build().also { INSTANCE = it }
             }

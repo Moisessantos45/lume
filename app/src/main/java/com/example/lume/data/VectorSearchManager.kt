@@ -906,45 +906,23 @@ object VectorSearchManager {
             )
         }
 
-        val statsPrefs = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
-        fun parseLongMap(raw: String?): Map<String, Long> {
-            if (raw.isNullOrBlank()) return emptyMap()
-            return try {
-                val json = JSONObject(raw)
-                val map = HashMap<String, Long>(json.length())
-                json.keys().forEach { k -> map[k] = json.optLong(k, 0L) }
-                map
-            } catch (_: Exception) {
-                emptyMap()
-            }
-        }
-        fun parseIntMap(raw: String?): Map<String, Int> {
-            if (raw.isNullOrBlank()) return emptyMap()
-            return try {
-                val json = JSONObject(raw)
-                val map = HashMap<String, Int>(json.length())
-                json.keys().forEach { k -> map[k] = json.optInt(k, 0) }
-                map
-            } catch (_: Exception) {
-                emptyMap()
-            }
-        }
+        val allSummaries = StatsRepository.getAllTrackSummaries(context)
+        val weeklySummaries = StatsRepository.getTrackSummariesSince(context, StatsRepository.last7DaysStartMs())
+        val monthlySummaries = StatsRepository.getTrackSummariesSince(context, StatsRepository.last30DaysStartMs())
 
-        val cal = java.util.Calendar.getInstance()
-        val currentWeekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR).toString().padStart(2, '0')}"
-        val currentMonthKey = "${cal.get(java.util.Calendar.YEAR)}-${(cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
-
-        val playCounts = parseIntMap(statsPrefs.getString("song_play_counts", null))
-        val allTimes = parseLongMap(statsPrefs.getString("song_listening_times", null))
-        val weeklyTimes = if (statsPrefs.getString("current_week_key", null) == currentWeekKey) {
-            parseLongMap(statsPrefs.getString("song_listening_times_weekly", null))
-        } else {
-            emptyMap()
+        val playCounts = HashMap<String, Int>(allSummaries.size)
+        val allTimes = HashMap<String, Long>(allSummaries.size)
+        for (s in allSummaries) {
+            playCounts[s.trackUri] = s.totalPlays
+            allTimes[s.trackUri] = s.totalListenedMs
         }
-        val monthlyTimes = if (statsPrefs.getString("current_month_key", null) == currentMonthKey) {
-            parseLongMap(statsPrefs.getString("song_listening_times_monthly", null))
-        } else {
-            emptyMap()
+        val weeklyTimes = HashMap<String, Long>(weeklySummaries.size)
+        for (s in weeklySummaries) {
+            weeklyTimes[s.trackUri] = s.totalListenedMs
+        }
+        val monthlyTimes = HashMap<String, Long>(monthlySummaries.size)
+        for (s in monthlySummaries) {
+            monthlyTimes[s.trackUri] = s.totalListenedMs
         }
 
         val trackVectors = HashMap<String, FloatArray>(allTracks.size)

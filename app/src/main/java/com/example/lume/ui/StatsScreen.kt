@@ -33,6 +33,7 @@ import com.example.lume.PlayerViewModel
 import com.example.lume.Track
 import com.example.lume.data.LyricsEntry
 import com.example.lume.data.MusicRepository
+import com.example.lume.data.StatsRepository
 import com.example.lume.data.VectorSearchManager
 import com.example.lume.util.SongIdGenerator
 import kotlinx.coroutines.Dispatchers
@@ -231,11 +232,9 @@ fun StatsScreen(viewModel: PlayerViewModel) {
         scope.launch(Dispatchers.IO) {
             val exportCounts = mutableMapOf<String, Int>()
             try {
-                val raw = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
-                    .getString("song_play_counts", null)
-                if (raw != null) {
-                    val counts = JSONObject(raw)
-                    counts.keys().forEach { k -> exportCounts[k] = counts.optInt(k, 0) }
+                val summaries = StatsRepository.getAllTrackSummaries(context)
+                for (s in summaries) {
+                    exportCounts[s.trackUri] = s.totalPlays
                 }
             } catch (_: Exception) {}
             val rawSnapshot = viewModel.playlist.toList()
@@ -525,28 +524,18 @@ fun StatsScreen(viewModel: PlayerViewModel) {
 
     LaunchedEffect(viewModel.currentTrackIndex, refreshTrigger) {
         withContext(Dispatchers.IO) {
-            val statsPrefs = context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
-            val totalTimeMs = statsPrefs.getLong("total_listening_time_ms", 0L)
-            val rawSongTimes = statsPrefs.getString("song_listening_times", null)
-            val songTimes = mutableMapOf<String, Long>()
-            if (rawSongTimes != null) {
-                try {
-                    val json = org.json.JSONObject(rawSongTimes)
-                    json.keys().forEach { key ->
-                        songTimes[key] = json.optLong(key, 0L)
-                    }
-                } catch (e: Exception) {}
-            }
+            val allSummaries = StatsRepository.getAllTrackSummaries(context)
+            val weeklySummaries = StatsRepository.getTrackSummariesSince(context, StatsRepository.last7DaysStartMs())
+            val monthlySummaries = StatsRepository.getTrackSummariesSince(context, StatsRepository.last30DaysStartMs())
+            val hourTimes = StatsRepository.getHourlyListening(context)
 
-            val rawHourTimes = statsPrefs.getString("hour_listening_times", null)
-            val hourTimes = LongArray(24) { 0L }
-            if (rawHourTimes != null) {
-                try {
-                    val json = org.json.JSONObject(rawHourTimes)
-                    for (i in 0..23) {
-                        hourTimes[i] = json.optLong(i.toString(), 0L)
-                    }
-                } catch (e: Exception) {}
+            val songTimes = HashMap<String, Long>(allSummaries.size)
+            val playCounts = HashMap<String, Int>(allSummaries.size)
+            var totalTimeMs = 0L
+            for (s in allSummaries) {
+                songTimes[s.trackUri] = s.totalListenedMs
+                playCounts[s.trackUri] = s.totalPlays
+                totalTimeMs += s.totalListenedMs
             }
 
             var peakHour = -1
@@ -559,68 +548,31 @@ fun StatsScreen(viewModel: PlayerViewModel) {
             }
 
             val playlistSnapshot = viewModel.playlist.toList()
+            val trackByUri = playlistSnapshot.associateBy { it.uri }
 
-            val topSongs = songTimes.entries
-                .filter { entry -> playlistSnapshot.any { it.uri == entry.key } }
-                .sortedByDescending { it.value }
+            val topSongs = allSummaries
+                .asSequence()
+                .filter { it.totalListenedMs > 0L && it.trackUri in trackByUri }
+                .sortedByDescending { it.totalListenedMs }
                 .take(10)
-                .mapNotNull { entry ->
-                    val track = playlistSnapshot.find { it.uri == entry.key }
-                    if (track != null) Pair(track, entry.value) else null
-                }
-            val cal = java.util.Calendar.getInstance()
-            val weekKey = "${cal.get(java.util.Calendar.YEAR)}-W${cal.get(java.util.Calendar.WEEK_OF_YEAR).toString().padStart(2, '0')}"
-            val monthKey = "${cal.get(java.util.Calendar.YEAR)}-${(cal.get(java.util.Calendar.MONTH) + 1).toString().padStart(2, '0')}"
+                .mapNotNull { s -> trackByUri[s.trackUri]?.let { Pair(it, s.totalListenedMs) } }
+                .toList()
 
-            val storedWeekKey = statsPrefs.getString("current_week_key", null)
-            val weeklySongTimes = mutableMapOf<String, Long>()
-            if (storedWeekKey == weekKey) {
-                val rawWeekly = statsPrefs.getString("song_listening_times_weekly", null)
-                if (rawWeekly != null) {
-                    try {
-                        val json = org.json.JSONObject(rawWeekly)
-                        json.keys().forEach { key -> weeklySongTimes[key] = json.optLong(key, 0L) }
-                    } catch (e: Exception) {}
-                }
-            }
-            val topSongsWeekly = weeklySongTimes.entries
-                .filter { entry -> playlistSnapshot.any { it.uri == entry.key } }
-                .sortedByDescending { it.value }
+            val topSongsWeekly = weeklySummaries
+                .asSequence()
+                .filter { it.totalListenedMs > 0L && it.trackUri in trackByUri }
+                .sortedByDescending { it.totalListenedMs }
                 .take(10)
-                .mapNotNull { entry ->
-                    val track = playlistSnapshot.find { it.uri == entry.key }
-                    if (track != null) Pair(track, entry.value) else null
-                }
-            val storedMonthKey = statsPrefs.getString("current_month_key", null)
-            val monthlySongTimes = mutableMapOf<String, Long>()
-            if (storedMonthKey == monthKey) {
-                val rawMonthly = statsPrefs.getString("song_listening_times_monthly", null)
-                if (rawMonthly != null) {
-                    try {
-                        val json = org.json.JSONObject(rawMonthly)
-                        json.keys().forEach { key -> monthlySongTimes[key] = json.optLong(key, 0L) }
-                    } catch (e: Exception) {}
-                }
-            }
-            val topSongsMonthly = monthlySongTimes.entries
-                .filter { entry -> playlistSnapshot.any { it.uri == entry.key } }
-                .sortedByDescending { it.value }
-                .take(10)
-                .mapNotNull { entry ->
-                    val track = playlistSnapshot.find { it.uri == entry.key }
-                    if (track != null) Pair(track, entry.value) else null
-                }
+                .mapNotNull { s -> trackByUri[s.trackUri]?.let { Pair(it, s.totalListenedMs) } }
+                .toList()
 
-            val rawPlayCounts = statsPrefs.getString("song_play_counts", null)
-            val playCounts = mutableMapOf<String, Int>()
-            if (rawPlayCounts != null) {
-                try {
-                    val json = org.json.JSONObject(rawPlayCounts)
-                    json.keys().forEach { key ->
-                        playCounts[key] = json.optInt(key, 0)
-                    }
-                } catch (e: Exception) {}
-            }
+            val topSongsMonthly = monthlySummaries
+                .asSequence()
+                .filter { it.totalListenedMs > 0L && it.trackUri in trackByUri }
+                .sortedByDescending { it.totalListenedMs }
+                .take(10)
+                .mapNotNull { s -> trackByUri[s.trackUri]?.let { Pair(it, s.totalListenedMs) } }
+                .toList()
 
             val genreMap = mutableMapOf<String, Long>()
             songTimes.forEach { (uri, time) ->
@@ -1122,8 +1074,9 @@ fun StatsScreen(viewModel: PlayerViewModel) {
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = {
-                            viewModel.resetStats(context)
-                            refreshTrigger++
+                            viewModel.resetStats(context) {
+                                refreshTrigger++
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFE57373)),

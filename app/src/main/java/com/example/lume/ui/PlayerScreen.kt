@@ -549,7 +549,7 @@ fun LyricsView(
         }
     }
 }
-private fun loadTrackInfo(context: Context, track: Track): List<Pair<String, String>> {
+private suspend fun loadTrackInfo(context: Context, track: Track): List<Pair<String, String>> {
     val r = android.media.MediaMetadataRetriever()
     var album: String? = track.album.takeIf { it.isNotBlank() && it != "Unknown Album" }
     var genre: String? = track.genre?.takeIf { it.isNotBlank() }
@@ -574,8 +574,7 @@ private fun loadTrackInfo(context: Context, track: Track): List<Pair<String, Str
         try { r.release() } catch (_: Exception) {}
     }
     val plays = try {
-        context.getSharedPreferences("lume_stats_prefs", Context.MODE_PRIVATE)
-            .getString("song_play_counts", null)?.let { org.json.JSONObject(it).optInt(track.uri, 0) } ?: 0
+        com.example.lume.data.StatsRepository.getPlayCountForTrack(context, track.uri)
     } catch (_: Exception) { 0 }
     val dash = "—"
     return listOf(
